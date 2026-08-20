@@ -81,6 +81,44 @@ for (const table of tenantTables) {
   await run(`ALTER TABLE "${table}" FORCE ROW LEVEL SECURITY;`, `FORCE RLS en ${table}`);
 }
 
+// --- 2b. Función auxiliar para romper la recursión de RLS ---
+//
+// Una política sobre `memberships` que consulta `memberships` dentro de su
+// propia USING/WITH CHECK (aunque sea con otro alias) dispara
+// "infinite recursion detected in policy for relation memberships" en
+// Postgres: evaluar la subconsulta vuelve a aplicar RLS sobre la misma
+// tabla, que vuelve a evaluar la subconsulta, indefinidamente. Es una
+// limitación conocida de Postgres para este patrón de "tabla de membresía
+// que se referencia a sí misma".
+//
+// La solución estándar es una función SECURITY DEFINER, propiedad de un rol
+// que sí puede leer `memberships` sin pasar por RLS (aquí, el rol de
+// DATABASE_URL/superusuario local), que se usa desde cualquier política en
+// lugar de un EXISTS inline. Al ejecutarse con los privilegios del dueño de
+// la función (no los de app_user), la consulta interna nunca reevalúa RLS,
+// así que no hay ciclo.
+await run(
+  `CREATE OR REPLACE FUNCTION app_is_org_member(p_organization_id text, p_user_id text)
+   RETURNS boolean
+   LANGUAGE sql
+   SECURITY DEFINER
+   STABLE
+   SET search_path = public
+   AS $$
+     SELECT EXISTS (
+       SELECT 1 FROM memberships
+       WHERE organization_id = p_organization_id
+         AND user_id = p_user_id
+     );
+   $$;`,
+  "CREATE FUNCTION app_is_org_member"
+);
+await run(`REVOKE ALL ON FUNCTION app_is_org_member(text, text) FROM PUBLIC;`, "REVOKE PUBLIC en app_is_org_member");
+await run(
+  `GRANT EXECUTE ON FUNCTION app_is_org_member(text, text) TO "${app.user}";`,
+  `GRANT EXECUTE en app_is_org_member a ${app.user}`
+);
+
 const policies = [
   {
     table: "organizations",
@@ -88,11 +126,7 @@ const policies = [
     sql: `CREATE POLICY organizations_member_visible ON organizations
       FOR SELECT
       USING (
-        EXISTS (
-          SELECT 1 FROM memberships m
-          WHERE m.organization_id = organizations.id
-            AND m.user_id = current_setting('app.current_user_id', true)
-        )
+        app_is_org_member(organizations.id, current_setting('app.current_user_id', true))
       );`,
   },
   {
@@ -126,11 +160,7 @@ const policies = [
       FOR ALL
       USING (
         organization_id = current_setting('app.current_org_id', true)
-        AND EXISTS (
-          SELECT 1 FROM memberships m2
-          WHERE m2.organization_id = memberships.organization_id
-            AND m2.user_id = current_setting('app.current_user_id', true)
-        )
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
       )
       WITH CHECK (
         organization_id = current_setting('app.current_org_id', true)
@@ -148,19 +178,11 @@ const policies = [
       FOR ALL
       USING (
         organization_id = current_setting('app.current_org_id', true)
-        AND EXISTS (
-          SELECT 1 FROM memberships m
-          WHERE m.organization_id = projects.organization_id
-            AND m.user_id = current_setting('app.current_user_id', true)
-        )
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
       )
       WITH CHECK (
         organization_id = current_setting('app.current_org_id', true)
-        AND EXISTS (
-          SELECT 1 FROM memberships m
-          WHERE m.organization_id = projects.organization_id
-            AND m.user_id = current_setting('app.current_user_id', true)
-        )
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
       );`,
   },
   {
@@ -170,19 +192,11 @@ const policies = [
       FOR ALL
       USING (
         organization_id = current_setting('app.current_org_id', true)
-        AND EXISTS (
-          SELECT 1 FROM memberships m
-          WHERE m.organization_id = audit_logs.organization_id
-            AND m.user_id = current_setting('app.current_user_id', true)
-        )
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
       )
       WITH CHECK (
         organization_id = current_setting('app.current_org_id', true)
-        AND EXISTS (
-          SELECT 1 FROM memberships m
-          WHERE m.organization_id = audit_logs.organization_id
-            AND m.user_id = current_setting('app.current_user_id', true)
-        )
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
       );`,
   },
 ];

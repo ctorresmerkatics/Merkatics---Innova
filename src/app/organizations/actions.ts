@@ -3,9 +3,9 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/db/prisma";
-import { withUserContext } from "@/lib/db/tenant-context";
 import { createOrganizationSchema } from "@/lib/validation/organization";
 import { slugify } from "@/lib/slug";
+import { createOrganizationWithOwner } from "@/lib/org/create";
 
 export async function createOrganizationAction(formData: FormData): Promise<void> {
   const session = await auth();
@@ -27,30 +27,7 @@ export async function createOrganizationAction(formData: FormData): Promise<void
     slug = `${baseSlug}-${suffix++}`;
   }
 
-  const created = await withUserContext(userId, async (tx) => {
-    const organization = await tx.organization.create({ data: { name, slug } });
+  const { organization } = await createOrganizationWithOwner({ ownerId: userId, name, slug });
 
-    // Se fija el contexto de organización recién creada dentro de la misma
-    // transacción, para poder insertar la membresía OWNER (ver política RLS
-    // memberships_manage_within_org_context en scripts/setup-db-roles.mjs).
-    await tx.$executeRaw`SELECT set_config('app.current_org_id', ${organization.id}, true)`;
-
-    await tx.membership.create({
-      data: { userId, organizationId: organization.id, role: "OWNER" },
-    });
-
-    await tx.auditLog.create({
-      data: {
-        organizationId: organization.id,
-        actorUserId: userId,
-        action: "organization.created",
-        targetType: "organization",
-        targetId: organization.id,
-      },
-    });
-
-    return organization;
-  });
-
-  redirect(`/o/${created.slug}/projects`);
+  redirect(`/o/${organization.slug}/projects`);
 }

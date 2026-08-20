@@ -22,7 +22,15 @@ export default async function MembersPage({
   if (!ctx) notFound();
 
   const members = await withOrgContext(userId, ctx.organization.id, (tx) =>
+    // El filtro explícito por organizationId es obligatorio aquí, no
+    // opcional: la política RLS memberships_select_own_rows permite ver la
+    // propia fila de membresía sin importar el contexto de organización
+    // activo (es necesaria para poder resolver "¿soy miembro de este
+    // proyecto?" antes de fijar el contexto). Sin este `where`, un usuario
+    // que pertenece a varias organizaciones vería también su propia fila de
+    // OTRA organización mezclada en este listado. Ver tests/tenant-isolation.test.ts.
     tx.membership.findMany({
+      where: { organizationId: ctx.organization.id },
       orderBy: { createdAt: "asc" },
       include: { user: { select: { id: true, name: true, email: true } } },
     })

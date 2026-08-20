@@ -1,7 +1,18 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import bcrypt from "bcryptjs";
+import pg from "pg";
 import { prisma } from "../src/lib/db/prisma";
 import { withUserContext, withOrgContext } from "../src/lib/db/tenant-context";
+import { createOrganizationWithOwner } from "../src/lib/org/create";
+
+// Cliente de limpieza SOLO para esta suite: usa DATABASE_URL (el rol de
+// administración de las migraciones, que no está sujeto a RLS), a propósito
+// distinto del cliente `prisma` de la app (que usa APP_DATABASE_URL/app_user
+// y sí está sujeto a RLS). Si se limpiara con el cliente normal sin fijar
+// contexto de tenant, RLS filtraría silenciosamente esos deletes a cero
+// filas (no hay política de DELETE para `organizations`, y las demás
+// requieren app.current_org_id) dejando datos huérfanos.
+const adminCleanupClient = new pg.Client(process.env.DATABASE_URL);
 
 // Estas pruebas ejercitan las políticas RLS reales de Postgres a través de
 // los mismos helpers que usa la aplicación (withUserContext/withOrgContext),
@@ -26,25 +37,20 @@ describe("aislamiento multi-tenant (RLS)", () => {
       data: { name: "User B", email: `user-b-${runId}@test.local`, passwordHash },
     });
 
-    // Bootstrap de organización + membresía OWNER, replicando exactamente
-    // el flujo de src/app/organizations/actions.ts.
-    orgA = await withUserContext(userA.id, async (tx) => {
-      const org = await tx.organization.create({
-        data: { name: "Org A", slug: `org-a-${runId}` },
-      });
-      await tx.$executeRaw`SELECT set_config('app.current_org_id', ${org.id}, true)`;
-      await tx.membership.create({ data: { userId: userA.id, organizationId: org.id, role: "OWNER" } });
-      return org;
-    });
+    // Bootstrap de organización + membresía OWNER usando el mismo helper que
+    // src/app/organizations/actions.ts (ver src/lib/org/create.ts para el
+    // porqué del INSERT sin RETURNING).
+    ({ organization: orgA } = await createOrganizationWithOwner({
+      ownerId: userA.id,
+      name: "Org A",
+      slug: `org-a-${runId}`,
+    }));
 
-    orgB = await withUserContext(userB.id, async (tx) => {
-      const org = await tx.organization.create({
-        data: { name: "Org B", slug: `org-b-${runId}` },
-      });
-      await tx.$executeRaw`SELECT set_config('app.current_org_id', ${org.id}, true)`;
-      await tx.membership.create({ data: { userId: userB.id, organizationId: org.id, role: "OWNER" } });
-      return org;
-    });
+    ({ organization: orgB } = await createOrganizationWithOwner({
+      ownerId: userB.id,
+      name: "Org B",
+      slug: `org-b-${runId}`,
+    }));
 
     await withOrgContext(userA.id, orgA.id, (tx) =>
       tx.project.create({
@@ -54,12 +60,17 @@ describe("aislamiento multi-tenant (RLS)", () => {
   });
 
   afterAll(async () => {
-    // Limpieza best-effort de los datos creados por esta suite.
-    await prisma.membership.deleteMany({ where: { organizationId: { in: [orgA.id, orgB.id] } } });
-    await prisma.auditLog.deleteMany({ where: { organizationId: { in: [orgA.id, orgB.id] } } });
-    await prisma.project.deleteMany({ where: { organizationId: { in: [orgA.id, orgB.id] } } });
-    await prisma.organization.deleteMany({ where: { id: { in: [orgA.id, orgB.id] } } });
-    await prisma.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+    // Limpieza best-effort de los datos creados por esta suite, vía el rol
+    // de administración (bypassa RLS a propósito, ver comentario arriba).
+    await adminCleanupClient.connect();
+    const orgIds = [orgA.id, orgB.id];
+    const userIds = [userA.id, userB.id];
+    await adminCleanupClient.query('DELETE FROM memberships WHERE organization_id = ANY($1)', [orgIds]);
+    await adminCleanupClient.query('DELETE FROM audit_logs WHERE organization_id = ANY($1)', [orgIds]);
+    await adminCleanupClient.query('DELETE FROM projects WHERE organization_id = ANY($1)', [orgIds]);
+    await adminCleanupClient.query('DELETE FROM organizations WHERE id = ANY($1)', [orgIds]);
+    await adminCleanupClient.query('DELETE FROM users WHERE id = ANY($1)', [userIds]);
+    await adminCleanupClient.end();
     await prisma.$disconnect();
   });
 
@@ -87,8 +98,24 @@ describe("aislamiento multi-tenant (RLS)", () => {
     expect(projects).toHaveLength(0);
   });
 
-  it("RLS bloquea listar miembros de otra organización", async () => {
+  it("RLS nunca expone la membresía de otra persona en una organización ajena", async () => {
+    // memberships_select_own_rows permite ver la propia fila de membresía
+    // sin importar el contexto de organización activo (necesario para poder
+    // resolver "¿soy miembro de este proyecto?" antes de fijar contexto,
+    // ver src/lib/org/resolve.ts). Por eso una consulta SIN filtro explícito
+    // puede devolver la propia fila de userB (que pertenece a orgB) aunque
+    // el contexto esté forzado a orgA — pero NUNCA la fila de otra persona
+    // (p. ej. la membresía OWNER de userA en orgA). Ver también el filtro
+    // explícito obligatorio en src/app/o/[slug]/members/page.tsx.
     const members = await withOrgContext(userB.id, orgA.id, (tx) => tx.membership.findMany());
+    expect(members.every((m) => m.userId === userB.id)).toBe(true);
+    expect(members.some((m) => m.userId === userA.id)).toBe(false);
+  });
+
+  it("con el filtro explícito por organización (patrón real de members/page.tsx) el aislamiento es total", async () => {
+    const members = await withOrgContext(userB.id, orgA.id, (tx) =>
+      tx.membership.findMany({ where: { organizationId: orgA.id } })
+    );
     expect(members).toHaveLength(0);
   });
 

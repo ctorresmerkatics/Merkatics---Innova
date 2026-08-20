@@ -1,0 +1,196 @@
+// Configura, de forma idempotente, el rol de base de datos restringido que
+// usa la aplicación en runtime (APP_DATABASE_URL) y las políticas de
+// Row-Level Security que aplican el aislamiento multi-tenant.
+//
+// Debe ejecutarse DESPUÉS de `prisma migrate dev` (que crea las tablas con
+// el rol de DATABASE_URL) y ANTES de arrancar la app o correr los tests.
+//
+// Solo para uso local/desarrollo: interpola la contraseña de APP_DATABASE_URL
+// en SQL de administración porque ambas URLs vienen del propio .env del
+// desarrollador, no de input de usuarios finales.
+
+import "dotenv/config";
+import pg from "pg";
+
+const { Client } = pg;
+
+function parseConnection(rawUrl, label) {
+  if (!rawUrl) {
+    console.error(`Falta ${label} en el entorno. Revisa tu archivo .env (ver .env.example).`);
+    process.exit(1);
+  }
+  const u = new URL(rawUrl);
+  return {
+    user: decodeURIComponent(u.username),
+    password: decodeURIComponent(u.password),
+    host: u.hostname,
+    port: u.port ? Number(u.port) : 5432,
+    database: u.pathname.replace(/^\//, ""),
+  };
+}
+
+const admin = parseConnection(process.env.DATABASE_URL, "DATABASE_URL");
+const app = parseConnection(process.env.APP_DATABASE_URL, "APP_DATABASE_URL");
+
+const client = new Client(admin);
+await client.connect();
+
+async function run(sql, label) {
+  try {
+    await client.query(sql);
+    console.log(`OK  ${label}`);
+  } catch (err) {
+    console.error(`FAIL ${label}`);
+    throw err;
+  }
+}
+
+// --- 1. Rol restringido para runtime de la app ---
+await run(
+  `DO $$
+   BEGIN
+     IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${app.user}') THEN
+       CREATE ROLE "${app.user}" LOGIN PASSWORD '${app.password}';
+     ELSE
+       ALTER ROLE "${app.user}" PASSWORD '${app.password}';
+     END IF;
+   END
+   $$;`,
+  `crear/actualizar rol ${app.user}`
+);
+
+await run(`GRANT CONNECT ON DATABASE "${admin.database}" TO "${app.user}";`, "GRANT CONNECT");
+await run(`GRANT USAGE ON SCHEMA public TO "${app.user}";`, "GRANT USAGE ON SCHEMA");
+await run(
+  `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${app.user}";`,
+  "GRANT DML en tablas existentes"
+);
+await run(
+  `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${app.user}";`,
+  "GRANT en secuencias existentes"
+);
+await run(
+  `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${app.user}";`,
+  "DEFAULT PRIVILEGES en tablas futuras"
+);
+
+// --- 2. Row-Level Security ---
+const tenantTables = ["organizations", "memberships", "projects", "audit_logs"];
+for (const table of tenantTables) {
+  await run(`ALTER TABLE "${table}" ENABLE ROW LEVEL SECURITY;`, `ENABLE RLS en ${table}`);
+  await run(`ALTER TABLE "${table}" FORCE ROW LEVEL SECURITY;`, `FORCE RLS en ${table}`);
+}
+
+const policies = [
+  {
+    table: "organizations",
+    name: "organizations_member_visible",
+    sql: `CREATE POLICY organizations_member_visible ON organizations
+      FOR SELECT
+      USING (
+        EXISTS (
+          SELECT 1 FROM memberships m
+          WHERE m.organization_id = organizations.id
+            AND m.user_id = current_setting('app.current_user_id', true)
+        )
+      );`,
+  },
+  {
+    table: "organizations",
+    name: "organizations_insert_any_authenticated",
+    sql: `CREATE POLICY organizations_insert_any_authenticated ON organizations
+      FOR INSERT
+      WITH CHECK (current_setting('app.current_user_id', true) IS NOT NULL);`,
+  },
+  {
+    table: "memberships",
+    name: "memberships_select_own_rows",
+    sql: `CREATE POLICY memberships_select_own_rows ON memberships
+      FOR SELECT
+      USING (user_id = current_setting('app.current_user_id', true));`,
+  },
+  {
+    table: "memberships",
+    name: "memberships_manage_within_org_context",
+    // FOR ALL cubre SELECT/INSERT/UPDATE/DELETE. Para SELECT se combina (OR)
+    // con memberships_select_own_rows, así que un usuario siempre ve sus
+    // propias filas aunque no tenga contexto de organización activo.
+    //
+    // El WITH CHECK deliberadamente NO exige que el actor ya sea miembro:
+    // eso permitiría el caso de bootstrap (crear organización + primera
+    // membresía OWNER en la misma transacción, ver organizations/actions.ts).
+    // La autorización de "quién puede agregar/editar miembros" (rol ADMIN+)
+    // se aplica en la capa de aplicación (assertRole), no aquí. RLS aquí
+    // garantiza aislamiento por organización, no autorización de roles.
+    sql: `CREATE POLICY memberships_manage_within_org_context ON memberships
+      FOR ALL
+      USING (
+        organization_id = current_setting('app.current_org_id', true)
+        AND EXISTS (
+          SELECT 1 FROM memberships m2
+          WHERE m2.organization_id = memberships.organization_id
+            AND m2.user_id = current_setting('app.current_user_id', true)
+        )
+      )
+      WITH CHECK (
+        organization_id = current_setting('app.current_org_id', true)
+      );`,
+  },
+  {
+    table: "projects",
+    name: "projects_tenant_scope",
+    // A diferencia de memberships, projects no tiene un caso de "bootstrap"
+    // (para que exista un proyecto, la organización y su primera membresía
+    // ya existen), así que aquí WITH CHECK sí exige membresía real, no solo
+    // igualdad de organization_id. Esto es lo que hace que RLS por sí sola
+    // bloquee un INSERT cruzado aunque la capa de aplicación tuviera un bug.
+    sql: `CREATE POLICY projects_tenant_scope ON projects
+      FOR ALL
+      USING (
+        organization_id = current_setting('app.current_org_id', true)
+        AND EXISTS (
+          SELECT 1 FROM memberships m
+          WHERE m.organization_id = projects.organization_id
+            AND m.user_id = current_setting('app.current_user_id', true)
+        )
+      )
+      WITH CHECK (
+        organization_id = current_setting('app.current_org_id', true)
+        AND EXISTS (
+          SELECT 1 FROM memberships m
+          WHERE m.organization_id = projects.organization_id
+            AND m.user_id = current_setting('app.current_user_id', true)
+        )
+      );`,
+  },
+  {
+    table: "audit_logs",
+    name: "audit_logs_tenant_scope",
+    sql: `CREATE POLICY audit_logs_tenant_scope ON audit_logs
+      FOR ALL
+      USING (
+        organization_id = current_setting('app.current_org_id', true)
+        AND EXISTS (
+          SELECT 1 FROM memberships m
+          WHERE m.organization_id = audit_logs.organization_id
+            AND m.user_id = current_setting('app.current_user_id', true)
+        )
+      )
+      WITH CHECK (
+        organization_id = current_setting('app.current_org_id', true)
+        AND EXISTS (
+          SELECT 1 FROM memberships m
+          WHERE m.organization_id = audit_logs.organization_id
+            AND m.user_id = current_setting('app.current_user_id', true)
+        )
+      );`,
+  },
+];
+
+for (const policy of policies) {
+  await run(`DROP POLICY IF EXISTS "${policy.name}" ON "${policy.table}";`, `DROP POLICY ${policy.name} (si existía)`);
+  await run(policy.sql, `CREATE POLICY ${policy.name}`);
+}
+
+await client.end();
+console.log("\nRoles y políticas RLS configurados correctamente.");

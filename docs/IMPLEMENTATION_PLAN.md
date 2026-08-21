@@ -9,7 +9,9 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 | 0 | Fundaciones multi-tenant | 🟢 Completa y aprobada |
 | 1 | Cerebro personalizado por proyecto | 🟢 Completa y aprobada (fusionada a `master`, tag `v0.2.0-project-brain`) |
 | 2.1 | Esqueleto de asistentes y chat (sin IA real) | 🟢 Completa y aprobada (fusionada a `master`, tag `v0.3.0-assistants-chat`) |
-| 2.2 | Decisión de proveedores de IA | ⚪ Propuesta en revisión (sin código todavía) |
+| 2.2 | Decisión de proveedores de IA | 🟢 Completa y aprobada (Anthropic + Voyage AI + pgvector) |
+| 2.3 | Integración real (AI Gateway, RAG, chat) | 🟡 Cerrada técnicamente en modo simulado (fusionada a `master`, tag `v0.4.0-ai-rag-simulated`). Validación con proveedores reales pendiente por decisión del propietario. |
+| 2.4 | Pulido de asistentes especializados y UI | ⚪ Propuesta en revisión (sin código todavía) |
 | 3 | Control de consumo de IA | ⚪ No iniciada (requiere aprobación) |
 | 4 | Suscripciones | ⚪ No iniciada (requiere aprobación) |
 | 5 | Pulido y hardening | ⚪ No iniciada (requiere aprobación) |

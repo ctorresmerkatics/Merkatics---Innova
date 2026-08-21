@@ -6,8 +6,8 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 
 | Fase | Nombre | Estado |
 |---|---|---|
-| 0 | Fundaciones multi-tenant | 🟢 Completa (pendiente de tu revisión final) |
-| 1 | Proyectos y Cerebro | ⚪ No iniciada (requiere aprobación) |
+| 0 | Fundaciones multi-tenant | 🟢 Completa y aprobada |
+| 1 | Cerebro personalizado por proyecto | 🟡 En curso (rama `feature/project-brain`) |
 | 2 | Asistente de IA | ⚪ No iniciada (requiere aprobación) |
 | 3 | Control de consumo de IA | ⚪ No iniciada (requiere aprobación) |
 | 4 | Suscripciones | ⚪ No iniciada (requiere aprobación) |
@@ -62,11 +62,15 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 
 ---
 
-## Fase 1 — Proyectos y Cerebro (no iniciada)
+## Fase 1 — Cerebro personalizado por proyecto (en curso)
 
-Requiere aprobación explícita antes de comenzar. Incluye: monorepo real con `apps/worker`, carga de documentos, pipeline de ingestión (extracción → chunking → embeddings), pgvector, UI de administración del cerebro.
+**Aprobada el 2026-08-20.** Rama de trabajo: `feature/project-brain` (no se hace merge a `master` sin aprobación).
 
-**Dependencias de Fase 0:** modelo de organizaciones/proyectos y RLS deben estar estables.
+**Alcance aprobado:** fuente central, estructurada, versionada y aislada de conocimiento por proyecto — perfil de empresa/marca, estrategia, cliente ideal, comunicación y mercado; fuentes de conocimiento (registro manual + carga de archivos, extracción de texto, fragmentación/chunking preparada para embeddings); gobierno del conocimiento (borrador/revisión/aprobado, historial de versiones, restauración, sin sobrescritura silenciosa de lo aprobado); wizard de configuración con indicador de avance; aislamiento por organización y proyecto con RLS; auditoría de cambios.
+
+**Explícitamente fuera de esta fase:** asistentes de IA, CRM, workflows, landing pages, pagos, llamadas reales a proveedores de embeddings (solo se define la interfaz desacoplada), actualización de Next.js a v16, despliegue.
+
+**Dependencias de Fase 0:** modelo de organizaciones/proyectos y RLS deben estar estables (confirmado, Fase 0 aprobada funcionalmente el 2026-08-20).
 
 ## Fase 2 — Asistente de IA (no iniciada)
 

@@ -59,6 +59,26 @@ describe("producción no puede arrancar en modo simulado sin que falle explícit
       assertNotSimulatedInProduction({ AI_PROVIDER: "simulated", EMBEDDING_PROVIDER: "simulated" }, undefined)
     ).not.toThrow();
   });
+
+  it("no lanza error durante `next build` (PHASE_PRODUCTION_BUILD) aunque NODE_ENV=production, porque compilar no es desplegar", () => {
+    expect(() =>
+      assertNotSimulatedInProduction(
+        { AI_PROVIDER: "simulated", EMBEDDING_PROVIDER: "simulated" },
+        "production",
+        "phase-production-build"
+      )
+    ).not.toThrow();
+  });
+
+  it("sí lanza error en el arranque real del servidor en producción (fuera de PHASE_PRODUCTION_BUILD)", () => {
+    expect(() =>
+      assertNotSimulatedInProduction(
+        { AI_PROVIDER: "simulated", EMBEDDING_PROVIDER: "voyage" },
+        "production",
+        "phase-production-server"
+      )
+    ).toThrow(/AI_PROVIDER/);
+  });
 });
 
 describe("resiliencia: reintentos", () => {

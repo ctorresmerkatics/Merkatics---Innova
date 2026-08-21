@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 // Única fuente de configuración de IA: ningún identificador de modelo se
 // escribe directamente en la lógica de negocio (server actions, queries,
@@ -28,12 +29,21 @@ type AiConfig = z.infer<typeof configSchema>;
  * simulados a usuarios reales, sin que nadie lo note. Por eso, en
  * NODE_ENV=production, "simulated" deja de ser una opción válida — falla
  * rápido y con un mensaje explícito en vez de arrancar en silencio.
+ *
+ * `next build` fija NODE_ENV=production internamente incluso cuando solo se
+ * está compilando en local (no desplegando) — sin excluir esa fase, `npm run
+ * build` fallaría siempre que los proveedores estén en "simulated", aunque
+ * eso sea exactamente lo esperado en desarrollo. Next.js expone la fase
+ * actual en NEXT_PHASE; solo se aplica esta restricción fuera de
+ * PHASE_PRODUCTION_BUILD (es decir, en el arranque real del servidor).
  */
 export function assertNotSimulatedInProduction(
   config: Pick<AiConfig, "AI_PROVIDER" | "EMBEDDING_PROVIDER">,
-  nodeEnv: string | undefined
+  nodeEnv: string | undefined,
+  nextPhase: string | undefined = process.env.NEXT_PHASE
 ): void {
   if (nodeEnv !== "production") return;
+  if (nextPhase === PHASE_PRODUCTION_BUILD) return;
   if (config.AI_PROVIDER === "simulated") {
     throw new Error(
       'Configuración de IA inválida para producción: AI_PROVIDER="simulated" no está permitido cuando NODE_ENV=production. ' +

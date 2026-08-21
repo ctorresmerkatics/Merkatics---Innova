@@ -119,8 +119,8 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 Propuesta aprobada el 2026-08-21, dividida en 4 sub-entregas para aislar las decisiones que dependen de proveedores externos:
 
 - **2.1 — Esqueleto de asistentes y chat, sin IA real** (autorizada, completada y validada el 2026-08-21. Fusionada a `master` con merge normal, tag `v0.3.0-assistants-chat`).
-- **2.2 — Checkpoint de decisión de proveedores** (LLM, embeddings, estrategia de pgvector) — propuesta en revisión, sin código todavía.
-- **2.3 — Integración real** (AI Gateway, RAG, streaming, citas) — requiere credenciales del usuario, no iniciada.
+- **2.2 — Checkpoint de decisión de proveedores** (LLM, embeddings, estrategia de pgvector) — aprobada el 2026-08-21: Anthropic (Claude Sonnet + Haiku), Voyage AI, PostgreSQL + pgvector, todo configurable por variable de entorno.
+- **2.3 — Integración real** (AI Gateway, RAG, streaming, citas) — cerrada técnicamente el 2026-08-21 en modo simulado (fusionada a `master`, tag `v0.4.0-ai-rag-simulated`). Arquitectura completa, pgvector 0.8.6 instalado y migrado, 72/72 pruebas con proveedores simulados. **Validación con proveedores reales pospuesta por decisión del propietario** — la integración real no se considera validada todavía; ver checklist "Activación futura de proveedores reales" abajo.
 - **2.4 — Pulido de asistentes especializados y UI** — no iniciada.
 
 **Dependencias:** Fase 1 completa (cerebro con contenido aprobado y fuentes fragmentadas disponibles).
@@ -161,13 +161,82 @@ Propuesta aprobada el 2026-08-21, dividida en 4 sub-entregas para aislar las dec
 | 11 | No se generan costos | ✅ | Consecuencia directa del punto anterior — no hay llamadas facturables. |
 | 12 | La documentación queda actualizada | ✅ | Esta sección. |
 
-### Fase 2.2 — Checkpoint de decisión de proveedores (no iniciada)
+### Fase 2.2 — Checkpoint de decisión de proveedores — completada
 
-Requiere aprobación explícita. Decide: proveedor de LLM (Claude, según arquitectura aprobada) y sus credenciales; proveedor de embeddings (Voyage AI u otro) y sus credenciales; estrategia para pgvector en este entorno local (instalar desde binario de terceros, migrar a Postgres gestionado, o similitud por fuerza bruta temporal en desarrollo).
+**Decisión aprobada el 2026-08-21:** proveedor de LLM Anthropic (Claude Sonnet como modelo principal, Claude Haiku como económico); proveedor de embeddings Voyage AI; base vectorial PostgreSQL + pgvector, compilado desde el código fuente oficial en Windows (no existe binario oficial para esta plataforma). Selección de proveedor y de modelo configurable exclusivamente por variable de entorno, nunca hardcodeada en la lógica de negocio (`src/lib/ai/config.ts` es la única lectura de esas variables).
 
-### Fase 2.3 — Integración real (no iniciada)
+### Fase 2.3 — Integración real — cerrada técnicamente en modo simulado
 
-Requiere credenciales autorizadas en 2.2. Incluye: AI Gateway interno, embeddings reales sobre `brain_source_chunks`, RAG completo (contenido del cerebro aprobado + chunks relevantes), streaming de respuesta, citas de fuente reales, registro de tokens/costo real.
+**Cierre el 2026-08-21, por decisión explícita del propietario del producto:** la arquitectura de IA (AI Gateway, prompt contextual, RAG, chat con streaming, protección de costos, seguridad) está completamente implementada, pgvector 0.8.6 está instalado y confirmado contra la base de datos real, la columna `brain_source_chunks.embedding` (vector de 1024 dimensiones) está migrada, y las 72 pruebas automatizadas pasan — todas con proveedores simulados. El propietario decidió **posponer** la configuración de credenciales reales de Anthropic y Voyage AI; en consecuencia:
+
+- `AI_PROVIDER="simulated"` y `EMBEDDING_PROVIDER="simulated"` se mantienen en `.env`.
+- `.env` no contiene ninguna credencial real (`ANTHROPIC_API_KEY`/`VOYAGE_API_KEY` vacías, verificado sin leer ni registrar su contenido).
+- **La integración con proveedores reales no se considera validada todavía** — todo lo anterior es validación estructural (código, migración, pruebas simuladas), no una prueba end-to-end contra Anthropic/Voyage AI real. Esa validación queda explícitamente pendiente para cuando el propietario decida activarla (ver checklist "Activación futura de proveedores reales" abajo).
+- Se agregó una protección adicional en `src/lib/ai/config.ts` (`assertNotSimulatedInProduction`): si `NODE_ENV=production` y cualquiera de los dos proveedores sigue en `"simulated"`, la aplicación **falla al arrancar** con un error de configuración explícito, en vez de servir tráfico real con respuestas simuladas en silencio. El modo simulado sigue siendo el valor por defecto seguro en desarrollo/pruebas (cuando no hay credenciales) — la restricción aplica únicamente a producción.
+
+**Alcance aprobado originalmente:** AI Gateway (adaptadores Anthropic/Voyage + simulados, circuit breaker, reintentos, timeout, logging de costo/latencia sin exponer prompts); prompt contextual de 8 capas con defensa contra inyección de prompt vía documentos cargados; embeddings reales sobre `brain_source_chunks` con pgvector; RAG acotado estrictamente a organización y proyecto activos, con citas y umbral de relevancia; chat con streaming SSE real, cancelación y estado "escribiendo"; protección de costos (límite diario, límite de tokens de salida/contexto, límite de mensajes por minuto y de concurrencia); RLS reforzado en chunks/embeddings/conversaciones/consumo; pruebas automatizadas exclusivamente con proveedores simulados.
+
+**Explícitamente fuera de esta sub-entrega:** cualquier llamada real a Anthropic o Voyage AI (se ejecuta solo cuando el usuario lo autorice explícitamente tras configurar sus propias claves), merge a `master`, avance a Fase 2.4, facturación o límites por plan comercial (Fase 4).
+
+#### Modelos verificados (no asumidos)
+
+Verificados en vivo contra la documentación oficial de cada proveedor el 2026-08-21 — detalle completo, precios y fuentes en `docs/AI_PROVIDERS.md`:
+
+| Uso | Proveedor | Identificador de API |
+|---|---|---|
+| Modelo principal | Anthropic | `claude-sonnet-5` |
+| Modelo económico | Anthropic | `claude-haiku-4-5-20251001` |
+| Embeddings | Voyage AI | `voyage-4` (dimensión 1024) |
+
+#### Instalación de pgvector en Windows
+
+PostgreSQL 16 instalado localmente vía winget no incluye pgvector y no existe binario oficial para Windows. Se compiló desde el repositorio oficial (`github.com/pgvector/pgvector`, tag `v0.8.6`) con Visual Studio Build Tools + `nmake`, siguiendo las instrucciones de Windows del propio repo. El paso final de instalación requiere copiar archivos a `Program Files\PostgreSQL\16\lib` y `...\share\extension`, lo cual exige privilegios de administrador; como la elevación no puede otorgarse de forma no interactiva (el prompt de UAC se queda esperando un clic humano), el usuario ejecutó el script de instalación (previamente auditado línea por línea) él mismo desde una terminal elevada.
+
+**Verificación posterior (2026-08-21), confirmada contra la base de datos real:**
+- `CREATE EXTENSION IF NOT EXISTS vector;` ejecutado con éxito.
+- `SELECT extversion FROM pg_extension WHERE extname = 'vector'` → `0.8.6`.
+- Columna `brain_source_chunks.embedding` de tipo `vector(1024)`, agregada con la migración `20260821205424_add_embedding_vector_column`: **aditiva y reversible** — solo `CREATE EXTENSION IF NOT EXISTS` + `ALTER TABLE ... ADD COLUMN` nullable sin default + `CREATE INDEX` HNSW parcial (`vector_cosine_ops`, `WHERE embedding IS NOT NULL`, acorde al operador `<=>` usado en `src/lib/ai/retrieval.ts`). No se tocó ninguna fila ni columna existente.
+- RLS confirmado con `relrowsecurity`/`relforcerowsecurity` en `true` y política `tenant_scope` (organización + `app_is_org_member()`) en `brain_source_chunks`, `brain_sources`, `conversations` y `messages`.
+
+#### Decisiones técnicas relevantes
+
+1. **Nunca se retiene una transacción de base de datos durante una llamada de red externa.** `sendMessageFull` (`src/lib/chat/send-message.ts`) usa transacciones cortas independientes para preparar el mensaje, recuperar contexto y persistir el resultado; la llamada al proveedor de IA ocurre fuera de cualquier transacción.
+2. **SAVEPOINT alrededor de la escritura del embedding.** Si `$executeRaw` falla al escribir el vector (proveedor caído, columna aún no migrada, etc.), Postgres aborta el resto de la transacción hasta un `ROLLBACK` — sin un `SAVEPOINT`/`ROLLBACK TO SAVEPOINT` explícito en `embedAndFinalize` (`src/lib/brain/queries.ts`), el propio manejo de error (marcar la fuente como `ERROR`) también fallaría, inutilizando la transacción externa completa.
+3. **El asistente nunca finge responder desde el cerebro sin fuentes suficientes.** Si no hay cerebro aprobado ni fragmentos relevantes recuperados, se devuelve un aviso explícito sin llamar al proveedor de IA (sin costo).
+4. **Límite de concurrencia de 1 solicitud simultánea por usuario** (`src/lib/ai/rate-limit.ts`) — evita que el mismo usuario dispare una segunda generación mientras la primera sigue en curso.
+5. **Presupuesto diario de IA en modo desarrollo: USD $1** (`AI_DAILY_BUDGET_USD`), verificado por organización antes de cada llamada.
+
+#### Criterios de aceptación
+
+| # | Criterio | Estado | Evidencia |
+|---|---|---|---|
+| 1 | Modelos verificados oficialmente, no asumidos | ✅ | `docs/AI_PROVIDERS.md`, verificado 2026-08-21 contra la documentación oficial de Anthropic y Voyage AI. |
+| 2 | Ningún nombre de modelo hardcodeado en la lógica de negocio | ✅ | Único punto de lectura: `src/lib/ai/config.ts`. |
+| 3 | pgvector instalado y confirmado en la base real | ✅ | `extversion = 0.8.6`; ver detalle arriba. |
+| 4 | Migración de la columna `embedding` reversible y no destructiva | ✅ | `20260821205424_add_embedding_vector_column`: solo aditiva (columna nullable, índice), sin tocar datos existentes. |
+| 5 | RAG acotado a organización y proyecto activos | ✅ | `tests/rag-chat.test.ts`: aislamiento entre proyectos de la misma organización y entre organizaciones (RLS), con citas exactas de fuente/fragmento. |
+| 6 | Protección contra inyección de prompt vía documentos | ✅ | `tests/prompt-builder.test.ts`: neutralización de etiquetas falsas de cierre de bloque no confiable e instrucciones de sistema. |
+| 7 | Límite de tasa, concurrencia y presupuesto diario | ✅ | `tests/ai-gateway.test.ts`, `tests/rag-chat.test.ts`: bloqueo verificado en los tres casos. |
+| 8 | Todas las pruebas usan proveedores simulados, nunca APIs reales | ✅ | `tests/setup.ts` fuerza `AI_PROVIDER`/`EMBEDDING_PROVIDER` a `"simulated"` antes de cualquier import; confirmado que ningún test los cambia. |
+| 9 | La aplicación pasa lint, typecheck, pruebas y build | ✅ | `npm run lint`, `npm run typecheck`, `npm run build` sin errores; `npm run test` → 72/72. |
+| 10 | No se realizó ninguna llamada real a Anthropic ni Voyage AI | ✅ | El propietario decidió posponer la configuración de credenciales reales; `.env` confirmado sin claves. |
+| 11 | Producción no puede arrancar en modo simulado sin fallar explícitamente | ✅ | `assertNotSimulatedInProduction` en `src/lib/ai/config.ts`, cubierto por 4 pruebas nuevas en `tests/ai-gateway.test.ts`. |
+| 12 | Fusión a `master` mediante merge normal (sin reescribir historial) | ✅ | Ver commit de merge y tag `v0.4.0-ai-rag-simulated` más abajo. |
+| 13 | No se avanzó a Fase 2.4 | ✅ | Fase 2.4 sigue "no iniciada" — solo hay una propuesta en revisión. |
+| 14 | La documentación queda actualizada | ✅ | Esta sección y `docs/AI_PROVIDERS.md`. |
+
+#### Activación futura de proveedores reales
+
+Checklist a seguir cuando el propietario decida activar Anthropic/Voyage AI real (ninguno de estos pasos se ha ejecutado todavía):
+
+- [ ] Crear la clave de Anthropic en <https://console.anthropic.com/settings/keys> y la de Voyage AI en <https://dashboard.voyageai.com/>.
+- [ ] Colocar ambas claves en el `.env` **local** (nunca en el repositorio ni en el chat).
+- [ ] Cambiar `AI_PROVIDER="anthropic"` y `EMBEDDING_PROVIDER="voyage"` en ese mismo `.env`.
+- [ ] Re-verificar en la documentación oficial que `claude-sonnet-5`, `claude-haiku-4-5-20251001` y `voyage-4` (y sus precios) siguen vigentes si ha pasado tiempo desde 2026-08-21 — actualizar `docs/AI_PROVIDERS.md` si algo cambió.
+- [ ] Ejecutar una única prueba real controlada y acotada (una fuente breve + una pregunta con el modelo económico), confirmando dimensión del vector, cita generada, tokens, latencia y costo — sin exponer las claves en ningún log o mensaje.
+- [ ] Confirmar que el presupuesto diario (`AI_DAILY_BUDGET_USD`) y los límites de tasa/concurrencia siguen configurados a un valor conservador antes de cualquier prueba con tráfico real.
+- [ ] Solo después de esa validación real, considerar la integración "validada" (no solo "implementada").
+- [ ] Si se despliega a producción, confirmar que `NODE_ENV=production` y que ambos proveedores están en su valor real — de lo contrario la aplicación no arrancará (`assertNotSimulatedInProduction`).
 
 ### Fase 2.4 — Pulido de asistentes especializados y UI (no iniciada)
 

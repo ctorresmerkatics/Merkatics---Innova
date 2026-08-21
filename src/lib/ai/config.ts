@@ -18,8 +18,38 @@ const configSchema = z.object({
   AI_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(6),
 });
 
-function loadConfig() {
-  return configSchema.parse({
+type AiConfig = z.infer<typeof configSchema>;
+
+/**
+ * El proveedor "simulated" es el valor seguro por defecto cuando no hay
+ * credenciales configuradas (nunca se llama a una API real por accidente).
+ * Pero ese mismo valor por defecto sería peligroso en producción: un despliegue
+ * mal configurado podría arrancar "funcionando" mientras responde con datos
+ * simulados a usuarios reales, sin que nadie lo note. Por eso, en
+ * NODE_ENV=production, "simulated" deja de ser una opción válida — falla
+ * rápido y con un mensaje explícito en vez de arrancar en silencio.
+ */
+export function assertNotSimulatedInProduction(
+  config: Pick<AiConfig, "AI_PROVIDER" | "EMBEDDING_PROVIDER">,
+  nodeEnv: string | undefined
+): void {
+  if (nodeEnv !== "production") return;
+  if (config.AI_PROVIDER === "simulated") {
+    throw new Error(
+      'Configuración de IA inválida para producción: AI_PROVIDER="simulated" no está permitido cuando NODE_ENV=production. ' +
+        'Configura AI_PROVIDER="anthropic" y ANTHROPIC_API_KEY antes de desplegar.'
+    );
+  }
+  if (config.EMBEDDING_PROVIDER === "simulated") {
+    throw new Error(
+      'Configuración de IA inválida para producción: EMBEDDING_PROVIDER="simulated" no está permitido cuando NODE_ENV=production. ' +
+        'Configura EMBEDDING_PROVIDER="voyage" y VOYAGE_API_KEY antes de desplegar.'
+    );
+  }
+}
+
+function loadConfig(): AiConfig {
+  const parsed = configSchema.parse({
     AI_PROVIDER: process.env.AI_PROVIDER,
     EMBEDDING_PROVIDER: process.env.EMBEDDING_PROVIDER,
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
@@ -32,6 +62,8 @@ function loadConfig() {
     AI_DAILY_BUDGET_USD: process.env.AI_DAILY_BUDGET_USD,
     AI_RATE_LIMIT_PER_MINUTE: process.env.AI_RATE_LIMIT_PER_MINUTE,
   });
+  assertNotSimulatedInProduction(parsed, process.env.NODE_ENV);
+  return parsed;
 }
 
 export const aiConfig = loadConfig();

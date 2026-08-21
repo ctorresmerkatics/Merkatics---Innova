@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { withResilience } from "../src/lib/ai/resilience";
 import { getLLMProvider } from "../src/lib/ai/llm-gateway";
 import { estimateChatCostUsd, estimateEmbeddingCostUsd } from "../src/lib/ai/cost";
-import { aiConfig } from "../src/lib/ai/config";
+import { aiConfig, assertNotSimulatedInProduction } from "../src/lib/ai/config";
 import { checkMessageRateLimit, acquireConcurrencySlot } from "../src/lib/ai/rate-limit";
 import { RateLimitExceededError, CircuitOpenError, AIProviderError } from "../src/lib/ai/errors";
 import type { LLMProvider, ChatCompletionParams, ChatStreamEvent } from "../src/lib/ai/types";
@@ -29,6 +29,35 @@ describe("selección de proveedor (AI_PROVIDER)", () => {
   it("usa el proveedor simulado por defecto en pruebas (tests/setup.ts fuerza AI_PROVIDER=simulated)", () => {
     expect(aiConfig.AI_PROVIDER).toBe("simulated");
     expect(getLLMProvider().name).toBe("simulated");
+  });
+});
+
+describe("producción no puede arrancar en modo simulado sin que falle explícitamente", () => {
+  it("lanza un error claro si AI_PROVIDER=simulated con NODE_ENV=production", () => {
+    expect(() =>
+      assertNotSimulatedInProduction({ AI_PROVIDER: "simulated", EMBEDDING_PROVIDER: "voyage" }, "production")
+    ).toThrow(/AI_PROVIDER/);
+  });
+
+  it("lanza un error claro si EMBEDDING_PROVIDER=simulated con NODE_ENV=production", () => {
+    expect(() =>
+      assertNotSimulatedInProduction({ AI_PROVIDER: "anthropic", EMBEDDING_PROVIDER: "simulated" }, "production")
+    ).toThrow(/EMBEDDING_PROVIDER/);
+  });
+
+  it("no lanza error en producción cuando ambos proveedores son reales", () => {
+    expect(() =>
+      assertNotSimulatedInProduction({ AI_PROVIDER: "anthropic", EMBEDDING_PROVIDER: "voyage" }, "production")
+    ).not.toThrow();
+  });
+
+  it("no lanza error fuera de producción aunque los proveedores sean simulados (desarrollo/pruebas)", () => {
+    expect(() =>
+      assertNotSimulatedInProduction({ AI_PROVIDER: "simulated", EMBEDDING_PROVIDER: "simulated" }, "test")
+    ).not.toThrow();
+    expect(() =>
+      assertNotSimulatedInProduction({ AI_PROVIDER: "simulated", EMBEDDING_PROVIDER: "simulated" }, undefined)
+    ).not.toThrow();
   });
 });
 

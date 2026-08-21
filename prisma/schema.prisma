@@ -1,6 +1,8 @@
-// Fase 0 — modelo mínimo: users, organizations, memberships, projects, audit_logs.
-// El resto de entidades (documents, document_chunks, conversations, messages,
-// subscriptions) se agregan en fases posteriores, ver docs/IMPLEMENTATION_PLAN.md.
+// Fase 0: users, organizations, memberships, projects, audit_logs.
+// Fase 1: project_brains, brain_versions, brain_sources, brain_source_chunks
+// (cerebro personalizado por proyecto — ver docs/IMPLEMENTATION_PLAN.md).
+// El resto de entidades (conversations, messages, subscriptions) se agregan
+// en fases posteriores.
 
 generator client {
   provider = "prisma-client-js"
@@ -30,9 +32,12 @@ model User {
   passwordHash String   @map("password_hash")
   createdAt    DateTime @default(now()) @map("created_at")
 
-  memberships     Membership[]
-  createdProjects Project[]    @relation("ProjectCreatedBy")
-  auditLogs       AuditLog[]
+  memberships           Membership[]
+  createdProjects       Project[]      @relation("ProjectCreatedBy")
+  auditLogs             AuditLog[]
+  createdBrainVersions  BrainVersion[] @relation("BrainVersionCreatedBy")
+  approvedBrainVersions BrainVersion[] @relation("BrainVersionApprovedBy")
+  createdBrainSources   BrainSource[]  @relation("BrainSourceCreatedBy")
 
   @@map("users")
 }
@@ -74,11 +79,126 @@ model Project {
   createdById    String        @map("created_by")
   createdAt      DateTime      @default(now()) @map("created_at")
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  createdBy    User         @relation("ProjectCreatedBy", fields: [createdById], references: [id])
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User          @relation("ProjectCreatedBy", fields: [createdById], references: [id])
+  brain        ProjectBrain?
+  brainSources BrainSource[]
 
   @@index([organizationId])
   @@map("projects")
+}
+
+enum BrainVersionStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+}
+
+enum BrainSourceType {
+  MANUAL
+  FILE
+}
+
+enum BrainSourceStatus {
+  PENDING
+  PROCESSING
+  READY
+  ERROR
+}
+
+// Un cerebro por proyecto. `draftVersion` es la versión editable en curso
+// (nunca la aprobada); `approvedVersion` es la última versión publicada,
+// que nunca se sobrescribe en el lugar — aprobar o restaurar siempre crea o
+// reutiliza una versión de borrador distinta. Ver src/lib/brain/queries.ts.
+model ProjectBrain {
+  id                String   @id @default(cuid())
+  projectId         String   @unique @map("project_id")
+  organizationId    String   @map("organization_id")
+  draftVersionId    String?  @unique @map("draft_version_id")
+  approvedVersionId String?  @unique @map("approved_version_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  project         Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  versions        BrainVersion[] @relation("BrainVersions")
+  draftVersion    BrainVersion?  @relation("DraftVersion", fields: [draftVersionId], references: [id])
+  approvedVersion BrainVersion?  @relation("ApprovedVersion", fields: [approvedVersionId], references: [id])
+
+  @@index([organizationId])
+  @@map("project_brains")
+}
+
+model BrainVersion {
+  id             String             @id @default(cuid())
+  brainId        String             @map("brain_id")
+  organizationId String             @map("organization_id")
+  versionNumber  Int                @map("version_number")
+  status         BrainVersionStatus @default(DRAFT)
+  content        Json
+  restoredFromId String?            @map("restored_from_id")
+  createdById    String             @map("created_by")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  submittedAt    DateTime?          @map("submitted_at")
+  approvedById   String?            @map("approved_by")
+  approvedAt     DateTime?          @map("approved_at")
+
+  brain           ProjectBrain  @relation("BrainVersions", fields: [brainId], references: [id], onDelete: Cascade)
+  createdBy       User          @relation("BrainVersionCreatedBy", fields: [createdById], references: [id])
+  approvedBy      User?         @relation("BrainVersionApprovedBy", fields: [approvedById], references: [id])
+  draftOfBrain    ProjectBrain? @relation("DraftVersion")
+  approvedOfBrain ProjectBrain? @relation("ApprovedVersion")
+
+  @@unique([brainId, versionNumber])
+  @@index([organizationId])
+  @@index([brainId])
+  @@map("brain_versions")
+}
+
+model BrainSource {
+  id             String            @id @default(cuid())
+  projectId      String            @map("project_id")
+  organizationId String            @map("organization_id")
+  title          String
+  sourceType     BrainSourceType   @map("source_type")
+  status         BrainSourceStatus @default(PENDING)
+  storagePath    String?           @map("storage_path")
+  mimeType       String?           @map("mime_type")
+  fileSizeBytes  Int?              @map("file_size_bytes")
+  extractedText  String?           @map("extracted_text")
+  errorMessage   String?           @map("error_message")
+  createdById    String            @map("created_by")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  project   Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User               @relation("BrainSourceCreatedBy", fields: [createdById], references: [id])
+  chunks    BrainSourceChunk[]
+
+  @@index([projectId])
+  @@index([organizationId])
+  @@map("brain_sources")
+}
+
+// El campo `embedding` (pgvector) se agrega en la fase en la que se apruebe
+// un proveedor de embeddings concreto: la dimensión del vector depende del
+// modelo elegido y fijarla ahora sería asumir un proveedor sin autorización.
+// Ver src/lib/ai/embedding-provider.ts.
+model BrainSourceChunk {
+  id             String   @id @default(cuid())
+  sourceId       String   @map("source_id")
+  projectId      String   @map("project_id")
+  organizationId String   @map("organization_id")
+  chunkIndex     Int      @map("chunk_index")
+  content        String
+  tokenCount     Int?     @map("token_count")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  source BrainSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, chunkIndex])
+  @@index([sourceId])
+  @@index([projectId])
+  @@index([organizationId])
+  @@map("brain_source_chunks")
 }
 
 model AuditLog {

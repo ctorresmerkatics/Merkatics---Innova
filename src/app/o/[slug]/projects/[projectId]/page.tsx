@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { resolveMembership } from "@/lib/org/resolve";
@@ -29,8 +30,13 @@ export default async function ProjectDetailPage({
       <h1>{project.name}</h1>
       <p style={{ color: "#6b7280" }}>{project.description || "Sin descripción."}</p>
       <p style={{ fontSize: "0.75rem", color: "#6b7280" }}>Estado: {project.status}</p>
-      <p style={{ fontSize: "0.8rem", color: "#9ca3af", marginTop: "1.5rem" }}>
-        El cerebro del proyecto y el asistente de IA se habilitan en fases posteriores (ver docs/IMPLEMENTATION_PLAN.md).
+      <p style={{ marginTop: "1.5rem" }}>
+        <Link className="btn" href={`/o/${params.slug}/projects/${params.projectId}/brain`}>
+          Cerebro del proyecto
+        </Link>
+      </p>
+      <p style={{ fontSize: "0.8rem", color: "#9ca3af", marginTop: "0.5rem" }}>
+        El asistente de IA se habilita en una fase posterior (ver docs/IMPLEMENTATION_PLAN.md).
       </p>
     </main>
   );

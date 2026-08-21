@@ -75,7 +75,16 @@ await run(
 );
 
 // --- 2. Row-Level Security ---
-const tenantTables = ["organizations", "memberships", "projects", "audit_logs"];
+const tenantTables = [
+  "organizations",
+  "memberships",
+  "projects",
+  "audit_logs",
+  "project_brains",
+  "brain_versions",
+  "brain_sources",
+  "brain_source_chunks",
+];
 for (const table of tenantTables) {
   await run(`ALTER TABLE "${table}" ENABLE ROW LEVEL SECURITY;`, `ENABLE RLS en ${table}`);
   await run(`ALTER TABLE "${table}" FORCE ROW LEVEL SECURITY;`, `FORCE RLS en ${table}`);
@@ -189,6 +198,72 @@ const policies = [
     table: "audit_logs",
     name: "audit_logs_tenant_scope",
     sql: `CREATE POLICY audit_logs_tenant_scope ON audit_logs
+      FOR ALL
+      USING (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      )
+      WITH CHECK (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      );`,
+  },
+  // --- Fase 1: cerebro por proyecto ---
+  // Igual que `projects`: no hay caso de bootstrap (para crear un cerebro,
+  // el proyecto y la membresía de organización ya existen), así que USING y
+  // WITH CHECK son simétricos en las cuatro tablas nuevas.
+  //
+  // IMPORTANTE: estas políticas solo aíslan por organización (RLS no sabe
+  // de "proyectos" como concepto propio). El aislamiento entre dos proyectos
+  // de la MISMA organización se hace exclusivamente en la capa de aplicación
+  // filtrando siempre por `projectId` explícito — ver src/lib/brain/queries.ts
+  // y el mismo patrón ya usado para `memberships` en Fase 0.
+  {
+    table: "project_brains",
+    name: "project_brains_tenant_scope",
+    sql: `CREATE POLICY project_brains_tenant_scope ON project_brains
+      FOR ALL
+      USING (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      )
+      WITH CHECK (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      );`,
+  },
+  {
+    table: "brain_versions",
+    name: "brain_versions_tenant_scope",
+    sql: `CREATE POLICY brain_versions_tenant_scope ON brain_versions
+      FOR ALL
+      USING (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      )
+      WITH CHECK (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      );`,
+  },
+  {
+    table: "brain_sources",
+    name: "brain_sources_tenant_scope",
+    sql: `CREATE POLICY brain_sources_tenant_scope ON brain_sources
+      FOR ALL
+      USING (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      )
+      WITH CHECK (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      );`,
+  },
+  {
+    table: "brain_source_chunks",
+    name: "brain_source_chunks_tenant_scope",
+    sql: `CREATE POLICY brain_source_chunks_tenant_scope ON brain_source_chunks
       FOR ALL
       USING (
         organization_id = current_setting('app.current_org_id', true)

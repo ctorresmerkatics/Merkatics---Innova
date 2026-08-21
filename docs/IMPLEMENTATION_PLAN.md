@@ -11,7 +11,7 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 | 2.1 | Esqueleto de asistentes y chat (sin IA real) | 🟢 Completa y aprobada (fusionada a `master`, tag `v0.3.0-assistants-chat`) |
 | 2.2 | Decisión de proveedores de IA | 🟢 Completa y aprobada (Anthropic + Voyage AI + pgvector) |
 | 2.3 | Integración real (AI Gateway, RAG, chat) | 🟡 Cerrada técnicamente en modo simulado (fusionada a `master`, tag `v0.4.0-ai-rag-simulated`). Validación con proveedores reales pendiente por decisión del propietario. |
-| 2.4 | Personalidad, comportamiento y experiencia de los asistentes | 🟡 En curso (rama `feature/specialized-assistants`, sin merge a `master`) |
+| 2.4 | Personalidad, comportamiento y experiencia de los asistentes | 🟢 Completa y validada manualmente por el propietario (fusionada a `master`, tag `v0.5.0-specialized-assistants`) |
 | 3 | Control de consumo de IA | ⚪ No iniciada (requiere aprobación) |
 | 4 | Suscripciones | ⚪ No iniciada (requiere aprobación) |
 | 5 | Pulido y hardening | ⚪ No iniciada (requiere aprobación) |
@@ -123,7 +123,7 @@ Propuesta aprobada el 2026-08-21, dividida en 4 sub-entregas para aislar las dec
 - **2.1 — Esqueleto de asistentes y chat, sin IA real** (autorizada, completada y validada el 2026-08-21. Fusionada a `master` con merge normal, tag `v0.3.0-assistants-chat`).
 - **2.2 — Checkpoint de decisión de proveedores** (LLM, embeddings, estrategia de pgvector) — aprobada el 2026-08-21: Anthropic (Claude Sonnet + Haiku), Voyage AI, PostgreSQL + pgvector, todo configurable por variable de entorno.
 - **2.3 — Integración real** (AI Gateway, RAG, streaming, citas) — cerrada técnicamente el 2026-08-21 en modo simulado (fusionada a `master`, tag `v0.4.0-ai-rag-simulated`). Arquitectura completa, pgvector 0.8.6 instalado y migrado, 72/72 pruebas con proveedores simulados. **Validación con proveedores reales pospuesta por decisión del propietario** — la integración real no se considera validada todavía; ver checklist "Activación futura de proveedores reales" abajo.
-- **2.4 — Personalidad, comportamiento y experiencia de los asistentes** — en curso, rama `feature/specialized-assistants`, sin merge a `master`. Ver detalle abajo.
+- **2.4 — Personalidad, comportamiento y experiencia de los asistentes** — completada y validada manualmente por el propietario el 2026-08-21 (fusionada a `master`, tag `v0.5.0-specialized-assistants`). Ver detalle abajo.
 
 **Dependencias:** Fase 1 completa (cerebro con contenido aprobado y fuentes fragmentadas disponibles).
 
@@ -240,9 +240,9 @@ Checklist a seguir cuando el propietario decida activar Anthropic/Voyage AI real
 - [ ] Solo después de esa validación real, considerar la integración "validada" (no solo "implementada").
 - [ ] Si se despliega a producción, confirmar que `NODE_ENV=production` y que ambos proveedores están en su valor real — de lo contrario la aplicación no arrancará (`assertNotSimulatedInProduction`).
 
-### Fase 2.4 — Personalidad, comportamiento y experiencia de los asistentes
+### Fase 2.4 — Personalidad, comportamiento y experiencia de los asistentes — completada y validada
 
-**Aprobada el 2026-08-21**, en rama `feature/specialized-assistants` (sin merge a `master`, sin avance a Fase 3). A diferencia de la 2.3, esta fase **no requiere proveedores reales** — todo se construye y se evalúa con el proveedor simulado.
+**Aprobada el 2026-08-21, validada manualmente por el propietario y cerrada el mismo día** (fusionada a `master` con merge normal, tag `v0.5.0-specialized-assistants`). A diferencia de la 2.3, esta fase **no requiere proveedores reales** — todo se construye y se evalúa con el proveedor simulado.
 
 **Alcance aprobado, en el orden de prioridad dado por el propietario:**
 1. Personalidad, instrucciones y límites profesionales de los 15 asistentes.
@@ -288,6 +288,7 @@ Migración `20260821214326_assistant_specialization_and_context_meta` (aditiva y
 | 10 | No se generan costos | ✅ | Consecuencia directa del punto anterior. |
 | 11 | Pasan lint, typecheck, pruebas y build | ✅ | 97/97 pruebas, lint y build sin errores. |
 | 12 | La documentación queda actualizada | ✅ | Esta sección. |
+| 13 | Validación manual del propietario | ✅ | Validada manualmente el 2026-08-21; aprobado el cierre de la fase. |
 
 ## Fase 3 — Control de consumo de IA (no iniciada)
 

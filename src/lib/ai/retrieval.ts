@@ -16,6 +16,7 @@ export type RetrievedChunk = {
   chunkId: string;
   sourceId: string;
   sourceTitle: string;
+  sourceType: "MANUAL" | "FILE";
   chunkIndex: number;
   content: string;
   similarity: number;
@@ -40,6 +41,7 @@ export async function retrieveRelevantChunks(
       id: string;
       source_id: string;
       source_title: string;
+      source_type: "MANUAL" | "FILE";
       chunk_index: number;
       content: string;
       similarity: number;
@@ -49,6 +51,7 @@ export async function retrieveRelevantChunks(
       c.id,
       c.source_id,
       s.title AS source_title,
+      s.source_type AS source_type,
       c.chunk_index,
       c.content,
       1 - (c.embedding <=> ${vectorLiteral}::vector) AS similarity
@@ -67,6 +70,7 @@ export async function retrieveRelevantChunks(
       chunkId: r.id,
       sourceId: r.source_id,
       sourceTitle: r.source_title,
+      sourceType: r.source_type,
       chunkIndex: r.chunk_index,
       content: r.content,
       similarity: r.similarity,
@@ -83,4 +87,11 @@ export async function retrieveRelevantChunks(
   }
 
   return budgeted;
+}
+
+/** Etiqueta legible de relevancia para mostrar en la UI (Fase 2.4) — puramente descriptiva, no cambia el ranking ni el filtrado. */
+export function relevanceLabel(similarity: number): "alta" | "media" | "baja" {
+  if (similarity >= 0.6) return "alta";
+  if (similarity >= MIN_RELEVANCE_SCORE + 0.15) return "media";
+  return "baja";
 }

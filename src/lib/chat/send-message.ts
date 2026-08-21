@@ -5,11 +5,21 @@ import { retrieveRelevantChunks, type RetrievedChunk } from "@/lib/ai/retrieval"
 import { buildSystemPrompt } from "@/lib/ai/prompt-builder";
 import { streamChatCompletion } from "@/lib/ai/llm-gateway";
 import { aiConfig } from "@/lib/ai/config";
+import { resolveModelLevel } from "@/lib/ai/task-policy";
+import type { EscalationRule, ModelLevel, OutputFormat, TaskTypeDefinition } from "@/lib/assistants/types";
+import { DEFAULT_ASSISTANT_CATALOG } from "@/lib/assistants/catalog";
 import { prepareOutgoingMessage, persistAssistantMessage } from "./queries";
 
 const MAX_HISTORY_MESSAGES = 10;
 const INSUFFICIENT_CONTEXT_MESSAGE =
   "Todavía no hay suficiente información aprobada en el cerebro de este proyecto ni fuentes relevantes para responder con confianza. Aprueba el cerebro del proyecto o carga fuentes relacionadas para obtener mejores respuestas.";
+
+function escalationRuleToDisplay(rules: EscalationRule[]): { toName: string; when: string }[] {
+  return rules.map((rule) => {
+    const target = DEFAULT_ASSISTANT_CATALOG.find((a) => a.slug === rule.toSlug);
+    return { toName: target?.name ?? rule.toSlug, when: rule.when };
+  });
+}
 
 export type SendMessageParams = {
   projectId: string;
@@ -17,7 +27,12 @@ export type SendMessageParams = {
   actorId: string;
   conversationId: string;
   content: string;
-  taskType?: "primary" | "economy";
+  /** Nombre de uno de los `taskTypes` declarados por el asistente, elegido por el usuario en la UI. */
+  taskTypeName?: string;
+  outputFormat?: OutputFormat;
+  /** Solo se honra si `overrideAuthorized` es true (verificado por el llamador con el rol real del usuario). */
+  modelLevelOverride?: ModelLevel;
+  overrideAuthorized?: boolean;
   onDelta?: (text: string) => void;
   signal?: AbortSignal;
 };
@@ -65,6 +80,13 @@ export async function sendMessageFull(params: SendMessageParams) {
     const brainApproved = Boolean(brainSummary.approved);
     const hasEnoughContext = brainApproved || retrievedChunks.length > 0;
 
+    const assistantOutputFormats = conversation.assistant.outputFormats as OutputFormat[];
+    const outputFormat: OutputFormat = params.outputFormat ?? assistantOutputFormats[0] ?? "free_text";
+    const assistantTaskTypes = conversation.assistant.taskTypes as unknown as TaskTypeDefinition[];
+    const matchedTaskType = params.taskTypeName ? assistantTaskTypes.find((t) => t.name === params.taskTypeName) ?? null : null;
+
+    const brainStatus = brainApproved ? "approved" : brainSummary.draft ? "draft_only" : "none";
+
     if (!hasEnoughContext) {
       // El asistente no debe fingir que responde desde el cerebro cuando no
       // hay suficiente información: se devuelve un aviso honesto SIN llamar
@@ -83,19 +105,43 @@ export async function sendMessageFull(params: SendMessageParams) {
           tokensOutput: null,
           costUsd: null,
           citations: null,
+          contextMeta: {
+            brainUsed: false,
+            brainStatus,
+            brainVersionNumber: brainSummary.approved?.versionNumber ?? null,
+            chunksRetrieved: 0,
+            modelLevel: null,
+            modelLevelReason: "No se llamó al proveedor de IA: no hay suficiente contexto aprobado ni fuentes relevantes.",
+            outputFormat,
+            taskTypeName: params.taskTypeName ?? null,
+          },
         })
       );
       return { userMessage, assistantMessage };
     }
 
+    const modelLevelDecision = resolveModelLevel({
+      assistantDefaultLevel: conversation.assistant.recommendedModel as ModelLevel | "mixed",
+      assistantTaskTypes: assistantTaskTypes,
+      taskTypeName: params.taskTypeName,
+      overrideLevel: params.modelLevelOverride,
+      overrideAuthorized: params.overrideAuthorized ?? false,
+    });
+
     const systemPrompt = buildSystemPrompt({
       assistant: {
         name: conversation.assistant.name,
         specialty: conversation.assistant.specialty,
+        mission: conversation.assistant.mission,
+        professionalProfile: conversation.assistant.professionalProfile,
         objective: conversation.assistant.objective,
+        objectives: conversation.assistant.objectives,
         baseInstructions: conversation.assistant.baseInstructions,
         capabilities: conversation.assistant.capabilities,
         restrictions: conversation.assistant.restrictions,
+        exampleDeliverables: conversation.assistant.exampleDeliverables,
+        qualityCriteria: conversation.assistant.qualityCriteria,
+        escalation: escalationRuleToDisplay(conversation.assistant.escalatesTo as unknown as EscalationRule[]),
       },
       organizationName: organization.name,
       projectName: project.name,
@@ -105,6 +151,8 @@ export async function sendMessageFull(params: SendMessageParams) {
         chunkIndex: c.chunkIndex,
         content: c.content,
       })),
+      taskType: matchedTaskType ? { name: matchedTaskType.name, description: matchedTaskType.description } : null,
+      outputFormat,
     });
 
     const history = conversation.messages
@@ -118,7 +166,7 @@ export async function sendMessageFull(params: SendMessageParams) {
 
     try {
       for await (const event of streamChatCompletion({
-        taskType: params.taskType ?? "primary",
+        taskType: modelLevelDecision.level,
         systemPrompt,
         messages: [...history, { role: "user", content: params.content }],
         maxOutputTokens: aiConfig.AI_MAX_OUTPUT_TOKENS,
@@ -145,6 +193,7 @@ export async function sendMessageFull(params: SendMessageParams) {
         ? retrievedChunks.map((c) => ({
             sourceId: c.sourceId,
             sourceTitle: c.sourceTitle,
+            sourceType: c.sourceType,
             chunkIndex: c.chunkIndex,
             similarity: c.similarity,
           }))
@@ -164,6 +213,16 @@ export async function sendMessageFull(params: SendMessageParams) {
         tokensOutput: doneResult?.tokensOutput ?? null,
         costUsd: doneResult?.estimatedCostUsd ?? null,
         citations,
+        contextMeta: {
+          brainUsed: brainApproved,
+          brainStatus,
+          brainVersionNumber: brainSummary.approved?.versionNumber ?? null,
+          chunksRetrieved: retrievedChunks.length,
+          modelLevel: modelLevelDecision.level,
+          modelLevelReason: modelLevelDecision.reason,
+          outputFormat,
+          taskTypeName: matchedTaskType?.name ?? null,
+        },
       })
     );
 

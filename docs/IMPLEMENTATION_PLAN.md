@@ -11,7 +11,7 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 | 2.1 | Esqueleto de asistentes y chat (sin IA real) | 🟢 Completa y aprobada (fusionada a `master`, tag `v0.3.0-assistants-chat`) |
 | 2.2 | Decisión de proveedores de IA | 🟢 Completa y aprobada (Anthropic + Voyage AI + pgvector) |
 | 2.3 | Integración real (AI Gateway, RAG, chat) | 🟡 Cerrada técnicamente en modo simulado (fusionada a `master`, tag `v0.4.0-ai-rag-simulated`). Validación con proveedores reales pendiente por decisión del propietario. |
-| 2.4 | Pulido de asistentes especializados y UI | ⚪ Propuesta en revisión (sin código todavía) |
+| 2.4 | Personalidad, comportamiento y experiencia de los asistentes | 🟢 Completa y validada manualmente por el propietario (fusionada a `master`, tag `v0.5.0-specialized-assistants`) |
 | 3 | Control de consumo de IA | ⚪ No iniciada (requiere aprobación) |
 | 4 | Suscripciones | ⚪ No iniciada (requiere aprobación) |
 | 5 | Pulido y hardening | ⚪ No iniciada (requiere aprobación) |
@@ -123,7 +123,7 @@ Propuesta aprobada el 2026-08-21, dividida en 4 sub-entregas para aislar las dec
 - **2.1 — Esqueleto de asistentes y chat, sin IA real** (autorizada, completada y validada el 2026-08-21. Fusionada a `master` con merge normal, tag `v0.3.0-assistants-chat`).
 - **2.2 — Checkpoint de decisión de proveedores** (LLM, embeddings, estrategia de pgvector) — aprobada el 2026-08-21: Anthropic (Claude Sonnet + Haiku), Voyage AI, PostgreSQL + pgvector, todo configurable por variable de entorno.
 - **2.3 — Integración real** (AI Gateway, RAG, streaming, citas) — cerrada técnicamente el 2026-08-21 en modo simulado (fusionada a `master`, tag `v0.4.0-ai-rag-simulated`). Arquitectura completa, pgvector 0.8.6 instalado y migrado, 72/72 pruebas con proveedores simulados. **Validación con proveedores reales pospuesta por decisión del propietario** — la integración real no se considera validada todavía; ver checklist "Activación futura de proveedores reales" abajo.
-- **2.4 — Pulido de asistentes especializados y UI** — no iniciada.
+- **2.4 — Personalidad, comportamiento y experiencia de los asistentes** — completada y validada manualmente por el propietario el 2026-08-21 (fusionada a `master`, tag `v0.5.0-specialized-assistants`). Ver detalle abajo.
 
 **Dependencias:** Fase 1 completa (cerebro con contenido aprobado y fuentes fragmentadas disponibles).
 
@@ -240,9 +240,55 @@ Checklist a seguir cuando el propietario decida activar Anthropic/Voyage AI real
 - [ ] Solo después de esa validación real, considerar la integración "validada" (no solo "implementada").
 - [ ] Si se despliega a producción, confirmar que `NODE_ENV=production` y que ambos proveedores están en su valor real — de lo contrario la aplicación no arrancará (`assertNotSimulatedInProduction`).
 
-### Fase 2.4 — Pulido de asistentes especializados y UI (no iniciada)
+### Fase 2.4 — Personalidad, comportamiento y experiencia de los asistentes — completada y validada
 
-Requiere aprobación explícita. Refinamiento de la experiencia de chat y gestión de asistentes a partir del uso real con IA conectada.
+**Aprobada el 2026-08-21, validada manualmente por el propietario y cerrada el mismo día** (fusionada a `master` con merge normal, tag `v0.5.0-specialized-assistants`). A diferencia de la 2.3, esta fase **no requiere proveedores reales** — todo se construye y se evalúa con el proveedor simulado.
+
+**Alcance aprobado, en el orden de prioridad dado por el propietario:**
+1. Personalidad, instrucciones y límites profesionales de los 15 asistentes.
+2. Uso correcto del cerebro del proyecto (transparencia de cuándo y qué tanto se usó).
+3. Formatos de salida accionables.
+4. Selección entre modelo económico y principal por tipo de tarea.
+5. Citas, fuentes y transparencia.
+6. Experiencia visual del catálogo y del chat.
+
+**Explícitamente fuera de esta sub-entrega:** credenciales o llamadas reales a Anthropic/Voyage AI, Fase 3 (control de consumo/dashboards), Fase 4 (suscripciones/Stripe).
+
+#### 1. Arquitectura de prompts (independiente del proveedor)
+
+`src/lib/ai/prompt-builder.ts` se reescribió con 14 secciones identificables (`PROMPT_ARCHITECTURE_VERSION = "2.4.0"`). Los bloques 10 (historial) y 11 (tarea solicitada) se realizan como turnos nativos `user`/`assistant` de la Messages API — no como texto embebido en el system prompt — porque es la forma idiomática de pasar diálogo real; los otros 12 son bloques XML propios: `<merkatics_global_behavior>`, `<merkatics_system_instructions>`, `<assistant_identity>`, `<assistant_objective>`, `<assistant_capabilities>`, `<assistant_restrictions>`, `<authorized_context>`, `<approved_project_brain>`, `<untrusted_retrieved_sources>`, `<output_format>`, `<quality_criteria>`, `<citation_transparency_rules>`. La neutralización de intentos de inyección (`escapeDelimiters`) se generalizó a **todas** las etiquetas reservadas, no solo a las dos de la Fase 2.3. Nunca se concatena un prompt en un componente visual — todo pasa por este único módulo.
+
+#### 2. Especialización de los 15 asistentes
+
+`src/lib/assistants/catalog.ts` y el nuevo `src/lib/assistants/types.ts` amplían cada definición con: misión, perfil profesional, objetivos, responsabilidades, información requerida, preguntas de diagnóstico, tipos de tarea (cada uno con su nivel de modelo), formatos de salida permitidos, criterios de calidad, reglas de escalamiento a otro asistente, modelo recomendado por defecto y ejemplos de entregables — todo tomado del contenido aprobado por el propietario para los 15 roles. `GLOBAL_BEHAVIOR_RULES` centraliza las reglas de comportamiento obligatorias (español de México por defecto, distinguir hechos/inferencias/recomendaciones, no inventar cifras/fuentes, no mezclar proyectos, proponer siempre un siguiente paso, etc.) en un solo lugar, no repetidas 15 veces.
+
+Los **asistentes personalizados por proyecto** (creados por el usuario) deliberadamente **no** llenan estos campos nuevos desde su formulario actual — quedan en su valor por defecto seguro (listas vacías, `recommendedModel="economy"`, formato `free_text`). La especialización profunda es, por ahora, solo para el catálogo global; `sendMessageFull` y el prompt-builder están probados para no fallar con esos valores por defecto (`tests/assistants-specialization.test.ts`).
+
+#### 3. Selección de modelo por tipo de tarea
+
+`src/lib/ai/task-policy.ts` (`resolveModelLevel`) decide el nivel de modelo en este orden: (1) sobrescritura manual — solo si `overrideAuthorized` es `true`, verificado con el rol real de la membresía (ADMIN/OWNER) en el route handler, nunca confiando en lo que el cliente afirme; (2) el tipo de tarea elegido por el usuario, si coincide con uno declarado por el asistente; (3) el nivel por defecto del asistente (`economy`/`primary`/`mixed`, donde `mixed` cae a `economy` por conservador en costo si no hay tipo de tarea). La decisión y su razón quedan registradas en `Message.contextMeta` (nunca implícitas). Sobrescribir sin autorización lanza `ModelLevelOverrideNotAuthorizedError`.
+
+#### 4. Transparencia del cerebro y formatos de salida
+
+Migración `20260821214326_assistant_specialization_and_context_meta` (aditiva y reversible: solo `ADD COLUMN`, todas nullable o con default, ninguna fila existente se toca) agrega los campos de especialización a `assistant_profiles` y una columna `Message.contextMeta` (JSON) que registra por mensaje: si se usó el cerebro, su estado y versión, cuántos fragmentos se recuperaron, el nivel de modelo y su razón, el formato de salida y el tipo de tarea. El chat muestra esta información junto a cada respuesta. Las citas ahora incluyen el tipo de fuente (manual/archivo) y una etiqueta de relevancia (alta/media/baja), además de un enlace directo a la vista de fuentes del proyecto.
+
+#### Criterios de aceptación
+
+| # | Criterio | Estado | Evidencia |
+|---|---|---|---|
+| 1 | Los 15 asistentes tienen personalidad y alcance diferenciados | ✅ | `src/lib/assistants/catalog.ts`; prueba de integridad en `tests/assistants-catalog.test.ts`. |
+| 2 | Sus instrucciones están centralizadas y versionadas | ✅ | `prompt-builder.ts` (`PROMPT_ARCHITECTURE_VERSION`), catálogo único, sin concatenación en componentes visuales. |
+| 3 | Cada asistente produce un contexto distinto y verificable | ✅ | `tests/assistants-specialization.test.ts`: dos asistentes con distinto `recommendedModel` resuelven niveles distintos de forma independiente. |
+| 4 | Existe selección explícita de nivel de modelo | ✅ | `task-policy.ts` + registro en `contextMeta`; override autorizado probado end-to-end. |
+| 5 | Los formatos de salida son configurables | ✅ | Selector en el chat + bloque `<output_format>` en el prompt + registrado en `contextMeta`. |
+| 6 | El chat muestra uso del cerebro y fuentes | ✅ | Panel de transparencia en `chat-panel.tsx` (cerebro usado/estado/versión/fragmentos). |
+| 7 | Las citas son claras y navegables | ✅ | Tipo de fuente, relevancia y enlace a la vista de fuentes del proyecto. |
+| 8 | El aislamiento multi-tenant permanece intacto | ✅ | `tests/assistants-specialization.test.ts` + suites previas de Fase 1-2.3 siguen en verde. |
+| 9 | No se realizan llamadas externas | ✅ | Todo con `AI_PROVIDER=simulated`/`EMBEDDING_PROVIDER=simulated`. |
+| 10 | No se generan costos | ✅ | Consecuencia directa del punto anterior. |
+| 11 | Pasan lint, typecheck, pruebas y build | ✅ | 97/97 pruebas, lint y build sin errores. |
+| 12 | La documentación queda actualizada | ✅ | Esta sección. |
+| 13 | Validación manual del propietario | ✅ | Validada manualmente el 2026-08-21; aprobado el cierre de la fase. |
 
 ## Fase 3 — Control de consumo de IA (no iniciada)
 

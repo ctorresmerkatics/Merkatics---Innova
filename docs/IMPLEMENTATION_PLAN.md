@@ -7,8 +7,8 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 | Fase | Nombre | Estado |
 |---|---|---|
 | 0 | Fundaciones multi-tenant | 🟢 Completa y aprobada |
-| 1 | Cerebro personalizado por proyecto | 🟢 Completa, pendiente de tu revisión y aprobación (rama `feature/project-brain`, sin merge) |
-| 2 | Asistente de IA | ⚪ No iniciada (requiere aprobación) |
+| 1 | Cerebro personalizado por proyecto | 🟢 Completa y aprobada (fusionada a `master`, tag `v0.2.0-project-brain`) |
+| 2 | Asistentes especializados de IA y chat contextual | ⚪ Propuesta en revisión (sin código todavía) |
 | 3 | Control de consumo de IA | ⚪ No iniciada (requiere aprobación) |
 | 4 | Suscripciones | ⚪ No iniciada (requiere aprobación) |
 | 5 | Pulido y hardening | ⚪ No iniciada (requiere aprobación) |
@@ -62,9 +62,9 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 
 ---
 
-## Fase 1 — Cerebro personalizado por proyecto (en curso)
+## Fase 1 — Cerebro personalizado por proyecto (completada y validada)
 
-**Aprobada el 2026-08-20.** Rama de trabajo: `feature/project-brain` (no se hace merge a `master` sin aprobación).
+**Aprobada el 2026-08-20. Validada funcionalmente y cerrada el 2026-08-21.** Desarrollada en `feature/project-brain`, fusionada a `master` con merge normal (historial preservado) y marcada con el tag `v0.2.0-project-brain`.
 
 **Alcance aprobado:** fuente central, estructurada, versionada y aislada de conocimiento por proyecto — perfil de empresa/marca, estrategia, cliente ideal, comunicación y mercado; fuentes de conocimiento (registro manual + carga de archivos, extracción de texto, fragmentación/chunking preparada para embeddings); gobierno del conocimiento (borrador/revisión/aprobado, historial de versiones, restauración, sin sobrescritura silenciosa de lo aprobado); wizard de configuración con indicador de avance; aislamiento por organización y proyecto con RLS; auditoría de cambios.
 

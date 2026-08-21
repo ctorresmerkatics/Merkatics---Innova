@@ -86,6 +86,29 @@ export default async function ChatLandingPage({
             <strong>{assistant.name}</strong>
             <p style={{ fontSize: "0.8rem", color: "#6b7280" }}>{assistant.specialty}</p>
             <p style={{ fontSize: "0.8rem" }}>{assistant.description}</p>
+            {assistant.capabilities.length > 0 && (
+              <ul style={{ fontSize: "0.72rem", color: "#4b5563", margin: "0.35rem 0 0 1rem", padding: 0 }}>
+                {assistant.capabilities.slice(0, 2).map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            )}
+            <div style={{ display: "flex", gap: "0.35rem", marginTop: "0.4rem", flexWrap: "wrap" }}>
+              <span style={{ fontSize: "0.68rem", background: "#eef2ff", color: "#3730a3", borderRadius: "999px", padding: "0.1rem 0.5rem" }}>
+                {assistant.recommendedModel === "primary" ? "Modelo principal" : assistant.recommendedModel === "economy" ? "Modelo económico" : "Modelo mixto"}
+              </span>
+              <span
+                style={{
+                  fontSize: "0.68rem",
+                  background: assistant.isActive ? "#ecfdf5" : "#fef2f2",
+                  color: assistant.isActive ? "#065f46" : "#991b1b",
+                  borderRadius: "999px",
+                  padding: "0.1rem 0.5rem",
+                }}
+              >
+                {assistant.isActive ? "Activo" : "Inactivo"}
+              </span>
+            </div>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem" }}>
               <Link href={`${basePath}?assistant=${assistant.id}`} style={{ fontSize: "0.75rem" }}>
                 Ver conversaciones

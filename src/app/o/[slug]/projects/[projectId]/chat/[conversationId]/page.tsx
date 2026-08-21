@@ -28,6 +28,7 @@ export default async function ConversationPage({
   if (!conversation) notFound();
 
   const canSend = hasRole(ctx.membership.role, "EDITOR");
+  const canOverrideModelLevel = hasRole(ctx.membership.role, "ADMIN");
   const chatPath = `/o/${params.slug}/projects/${params.projectId}/chat`;
 
   return (
@@ -35,7 +36,7 @@ export default async function ConversationPage({
       <Link href={chatPath} style={{ fontSize: "0.875rem" }}>← Volver al chat</Link>
       <h1>{conversation.assistant.icon} {conversation.title}</h1>
       <p style={{ fontSize: "0.8rem", color: "#6b7280" }}>
-        Asistente: {conversation.assistant.name} — {conversation.assistant.specialty}
+        Asistente: {conversation.assistant.name} — {conversation.assistant.specialty} · Proyecto: {ctx.project.name}
       </p>
 
       <ChatPanel
@@ -43,8 +44,16 @@ export default async function ConversationPage({
         projectId={params.projectId}
         conversationId={conversation.id}
         canSend={canSend}
+        canOverrideModelLevel={canOverrideModelLevel}
         isArchived={conversation.status === "ARCHIVED"}
         initialMessages={conversation.messages}
+        assistant={{
+          name: conversation.assistant.name,
+          icon: conversation.assistant.icon,
+          taskTypes: conversation.assistant.taskTypes as Array<{ name: string; modelLevel: string; description: string }>,
+          outputFormats: conversation.assistant.outputFormats as string[],
+          recommendedModel: conversation.assistant.recommendedModel,
+        }}
       />
     </main>
   );

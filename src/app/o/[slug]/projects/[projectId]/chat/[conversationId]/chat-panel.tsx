@@ -2,6 +2,27 @@
 
 import { useRef, useState } from "react";
 import { parseSSEStream } from "@/lib/chat/sse-client";
+import { resolveModelLevel } from "@/lib/ai/task-policy";
+import { OUTPUT_FORMAT_LABELS, type OutputFormat } from "@/lib/assistants/types";
+
+type ContextMeta = {
+  brainUsed: boolean;
+  brainStatus: "approved" | "draft_only" | "none";
+  brainVersionNumber: number | null;
+  chunksRetrieved: number;
+  modelLevel: "economy" | "primary" | null;
+  modelLevelReason: string;
+  outputFormat: OutputFormat;
+  taskTypeName: string | null;
+};
+
+type Citation = {
+  sourceId: string;
+  sourceTitle: string;
+  sourceType: "MANUAL" | "FILE";
+  chunkIndex: number;
+  similarity: number;
+};
 
 type ChatMessage = {
   id: string;
@@ -13,6 +34,7 @@ type ChatMessage = {
   tokensInput: number | null;
   tokensOutput: number | null;
   citations: unknown;
+  contextMeta?: unknown;
 };
 
 type DoneEventData = {
@@ -22,7 +44,22 @@ type DoneEventData = {
   tokensInput?: number | null;
   tokensOutput?: number | null;
   citations?: unknown;
+  contextMeta?: unknown;
   errorMessage?: string | null;
+};
+
+type AssistantTaskType = { name: string; modelLevel: string; description: string };
+
+function relevanceLabel(similarity: number): "alta" | "media" | "baja" {
+  if (similarity >= 0.6) return "alta";
+  if (similarity >= 0.35) return "media";
+  return "baja";
+}
+
+const BRAIN_STATUS_LABELS: Record<ContextMeta["brainStatus"], string> = {
+  approved: "Aprobado",
+  draft_only: "Solo hay borrador (no aprobado)",
+  none: "Sin cerebro todavía",
 };
 
 // Único componente cliente de todo el módulo de chat — el resto de las
@@ -33,15 +70,45 @@ export function ChatPanel(props: {
   projectId: string;
   conversationId: string;
   canSend: boolean;
+  canOverrideModelLevel: boolean;
   isArchived: boolean;
   initialMessages: ChatMessage[];
+  assistant: {
+    name: string;
+    icon: string;
+    taskTypes: AssistantTaskType[];
+    outputFormats: string[];
+    recommendedModel: string;
+  };
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>(props.initialMessages);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState("");
+  const [taskTypeName, setTaskTypeName] = useState<string>("");
+  const [outputFormat, setOutputFormat] = useState<string>(props.assistant.outputFormats[0] ?? "free_text");
+  const [modelLevelOverride, setModelLevelOverride] = useState<string>("");
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  const sourcesPath = `/o/${props.orgSlug}/projects/${props.projectId}/brain/sources`;
+
+  // Vista previa del nivel de modelo que se usaría — la misma función pura
+  // que usa el servidor (src/lib/ai/task-policy.ts), así que lo que se
+  // muestra aquí siempre coincide con lo que realmente decidirá el backend
+  // (que vuelve a resolverlo, nunca confía en este valor del cliente).
+  let preview: { level: "economy" | "primary"; reason: string } | null = null;
+  try {
+    preview = resolveModelLevel({
+      assistantDefaultLevel: props.assistant.recommendedModel as "economy" | "primary" | "mixed",
+      assistantTaskTypes: props.assistant.taskTypes as Array<{ name: string; modelLevel: "economy" | "primary"; description: string }>,
+      taskTypeName: taskTypeName || undefined,
+      overrideLevel: modelLevelOverride ? (modelLevelOverride as "economy" | "primary") : undefined,
+      overrideAuthorized: props.canOverrideModelLevel,
+    });
+  } catch {
+    preview = null;
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -78,7 +145,14 @@ export function ChatPanel(props: {
       const response = await fetch(`/api/chat/${props.conversationId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orgSlug: props.orgSlug, projectId: props.projectId, content }),
+        body: JSON.stringify({
+          orgSlug: props.orgSlug,
+          projectId: props.projectId,
+          content,
+          taskTypeName: taskTypeName || undefined,
+          outputFormat: outputFormat || undefined,
+          modelLevelOverride: modelLevelOverride || undefined,
+        }),
         signal: controller.signal,
       });
 
@@ -117,6 +191,7 @@ export function ChatPanel(props: {
           tokensInput: finalMeta?.tokensInput ?? null,
           tokensOutput: finalMeta?.tokensOutput ?? null,
           citations: finalMeta?.citations ?? null,
+          contextMeta: finalMeta?.contextMeta ?? null,
         },
       ]);
       if (finalMeta.errorMessage) setError(finalMeta.errorMessage);
@@ -153,13 +228,61 @@ export function ChatPanel(props: {
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "60vh", maxHeight: "700px" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "70vh", maxHeight: "800px" }}>
+      {(props.assistant.taskTypes.length > 0 || props.assistant.outputFormats.length > 0) && (
+        <div
+          className="card"
+          style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "flex-end", marginBottom: "0.5rem", fontSize: "0.8rem" }}
+        >
+          {props.assistant.taskTypes.length > 0 && (
+            <label style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
+              Tipo de tarea
+              <select className="input" value={taskTypeName} onChange={(e) => setTaskTypeName(e.target.value)} disabled={isStreaming}>
+                <option value="">Automático</option>
+                {props.assistant.taskTypes.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {props.assistant.outputFormats.length > 0 && (
+            <label style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
+              Formato de salida
+              <select className="input" value={outputFormat} onChange={(e) => setOutputFormat(e.target.value)} disabled={isStreaming}>
+                {props.assistant.outputFormats.map((f) => (
+                  <option key={f} value={f}>
+                    {OUTPUT_FORMAT_LABELS[f as OutputFormat] ?? f}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {props.canOverrideModelLevel && (
+            <label style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
+              Nivel de modelo (sobrescribir)
+              <select className="input" value={modelLevelOverride} onChange={(e) => setModelLevelOverride(e.target.value)} disabled={isStreaming}>
+                <option value="">Automático</option>
+                <option value="economy">Forzar económico</option>
+                <option value="primary">Forzar principal</option>
+              </select>
+            </label>
+          )}
+          {preview && (
+            <span style={{ color: "#6b7280" }}>
+              Se usará: <strong>{preview.level === "primary" ? "Principal" : "Económico"}</strong>
+            </span>
+          )}
+        </div>
+      )}
+
       <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "0.75rem", padding: "0.5rem" }}>
         {messages.length === 0 && !isStreaming && (
           <p style={{ color: "#6b7280", fontSize: "0.875rem" }}>Todavía no hay mensajes. Escribe algo para empezar.</p>
         )}
         {messages.map((message) => (
-          <MessageBubble key={message.id} message={message} />
+          <MessageBubble key={message.id} message={message} sourcesPath={sourcesPath} />
         ))}
         {isStreaming && (
           <div className="card" style={{ alignSelf: "flex-start", maxWidth: "80%" }}>
@@ -203,10 +326,10 @@ export function ChatPanel(props: {
   );
 }
 
-function MessageBubble({ message }: { message: ChatMessage }) {
-  const citationsList = Array.isArray(message.citations)
-    ? (message.citations as Array<{ sourceTitle: string; chunkIndex: number; similarity: number }>)
-    : null;
+function MessageBubble({ message, sourcesPath }: { message: ChatMessage; sourcesPath: string }) {
+  const citationsList = Array.isArray(message.citations) ? (message.citations as Citation[]) : null;
+  const meta =
+    message.contextMeta && typeof message.contextMeta === "object" ? (message.contextMeta as ContextMeta) : null;
 
   return (
     <div
@@ -227,14 +350,26 @@ function MessageBubble({ message }: { message: ChatMessage }) {
         <p style={{ whiteSpace: "pre-wrap" }}>{message.content}</p>
       )}
       {message.role === "ASSISTANT" && (
-        <div style={{ fontSize: "0.7rem", opacity: 0.6, marginTop: "0.4rem" }}>
+        <div style={{ fontSize: "0.7rem", opacity: 0.75, marginTop: "0.5rem", borderTop: "1px solid rgba(0,0,0,0.08)", paddingTop: "0.4rem" }}>
+          {meta && (
+            <div style={{ marginBottom: "0.3rem" }}>
+              Cerebro usado: <strong>{meta.brainUsed ? "Sí" : "No"}</strong> ({BRAIN_STATUS_LABELS[meta.brainStatus]}
+              {meta.brainVersionNumber != null ? `, v${meta.brainVersionNumber}` : ""}) · Fragmentos recuperados:{" "}
+              <strong>{meta.chunksRetrieved}</strong>
+              <br />
+              Nivel de modelo: <strong>{meta.modelLevel === "primary" ? "Principal" : meta.modelLevel === "economy" ? "Económico" : "N/D"}</strong>
+              {meta.taskTypeName ? ` · Tarea: ${meta.taskTypeName}` : ""} · Formato: {OUTPUT_FORMAT_LABELS[meta.outputFormat] ?? meta.outputFormat}
+            </div>
+          )}
           {citationsList && citationsList.length > 0 ? (
             <div>
               Fuentes citadas:
               <ul style={{ margin: "0.25rem 0 0 1rem" }}>
                 {citationsList.map((c, i) => (
                   <li key={i}>
-                    &quot;{c.sourceTitle}&quot; (fragmento {c.chunkIndex}, similitud {(c.similarity * 100).toFixed(0)}%)
+                    &quot;{c.sourceTitle}&quot; ({c.sourceType === "FILE" ? "archivo" : "manual"}, fragmento {c.chunkIndex}, relevancia{" "}
+                    {relevanceLabel(c.similarity)} · {(c.similarity * 100).toFixed(0)}%) —{" "}
+                    <a href={sourcesPath}>ver fuente</a>
                   </li>
                 ))}
               </ul>
@@ -242,7 +377,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           ) : (
             <span>Fuentes citadas: ninguna para este mensaje.</span>
           )}
-          <div>
+          <div style={{ marginTop: "0.2rem" }}>
             {message.model ? `Modelo: ${message.model}` : "Modelo: no disponible"}
             {message.tokensInput != null && ` · Tokens: ${message.tokensInput}/${message.tokensOutput}`}
             {message.tokensInput == null && " · Tokens: no disponibles todavía"}

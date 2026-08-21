@@ -186,6 +186,7 @@ export async function persistAssistantMessage(
     tokensOutput: number | null;
     costUsd: number | null;
     citations: unknown;
+    contextMeta?: unknown;
   }
 ) {
   const assistantMessage = await tx.message.create({
@@ -202,6 +203,7 @@ export async function persistAssistantMessage(
       tokensOutput: params.tokensOutput,
       costUsd: params.costUsd,
       citations: params.citations ?? undefined,
+      contextMeta: params.contextMeta ?? undefined,
       authorUserId: params.actorId,
     },
   });

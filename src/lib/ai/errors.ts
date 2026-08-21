@@ -35,3 +35,10 @@ export class RateLimitExceededError extends Error {
     this.name = "RateLimitExceededError";
   }
 }
+
+export class ModelLevelOverrideNotAuthorizedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ModelLevelOverrideNotAuthorizedError";
+  }
+}

@@ -236,26 +236,48 @@ enum MessageStatus {
 // src/lib/assistants/catalog.ts, nunca se crean/editan/borran desde la app
 // (ver la politica de RLS en scripts/setup-db-roles.mjs). Los personalizados
 // tienen isGlobal=false y pertenecen a un proyecto especifico.
+// Fase 2.4 amplía este modelo con la especialización completa de cada
+// asistente (ver src/lib/assistants/catalog.ts y types.ts para el detalle de
+// cada campo). Los asistentes personalizados por proyecto (isGlobal=false)
+// no llenan estos campos nuevos desde su formulario de creación — quedan en
+// su valor por defecto (listas vacías, recommendedModel="economy"), lo cual
+// es intencional: la especialización profunda es, por ahora, solo para el
+// catálogo global de 15 asistentes.
 model AssistantProfile {
-  id               String    @id @default(cuid())
-  organizationId   String?   @map("organization_id")
-  projectId        String?   @map("project_id")
-  slug             String?   @unique
-  name             String
-  description      String
-  specialty        String
-  objective        String
-  baseInstructions String    @map("base_instructions")
-  capabilities     String[]
-  restrictions     String[]
-  icon             String    @default("🤖")
-  isActive         Boolean   @default(true) @map("is_active")
-  displayOrder     Int       @default(0) @map("display_order")
-  isGlobal         Boolean   @default(false) @map("is_global")
-  archivedAt       DateTime? @map("archived_at")
-  createdById      String?   @map("created_by")
-  createdAt        DateTime  @default(now()) @map("created_at")
-  updatedAt        DateTime  @updatedAt @map("updated_at")
+  id                  String    @id @default(cuid())
+  organizationId      String?   @map("organization_id")
+  projectId           String?   @map("project_id")
+  slug                String?   @unique
+  name                String
+  description         String
+  specialty           String
+  objective           String
+  baseInstructions    String    @map("base_instructions")
+  capabilities        String[]
+  restrictions        String[]
+  icon                String    @default("🤖")
+  isActive            Boolean   @default(true) @map("is_active")
+  displayOrder        Int       @default(0) @map("display_order")
+  isGlobal            Boolean   @default(false) @map("is_global")
+  archivedAt          DateTime? @map("archived_at")
+  createdById         String?   @map("created_by")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  mission             String    @default("")
+  professionalProfile String    @default("") @map("professional_profile")
+  objectives          String[]  @default([])
+  responsibilities    String[]  @default([])
+  requiredInfo        String[]  @default([]) @map("required_info")
+  diagnosticQuestions String[]  @default([]) @map("diagnostic_questions")
+  // TaskTypeDefinition[]: [{ name, modelLevel, description }]
+  taskTypes           Json      @default("[]") @map("task_types")
+  outputFormats       String[]  @default([]) @map("output_formats")
+  qualityCriteria     String[]  @default([]) @map("quality_criteria")
+  // EscalationRule[]: [{ toSlug, when }]
+  escalatesTo         Json      @default("[]") @map("escalates_to")
+  recommendedModel    String    @default("economy") @map("recommended_model")
+  exampleDeliverables String[]  @default([]) @map("example_deliverables")
 
   organization  Organization?  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   project       Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -308,6 +330,12 @@ model Message {
   tokensOutput   Int?          @map("tokens_output")
   costUsd        Float?        @map("cost_usd")
   citations      Json?
+  // Transparencia del cerebro/formato/nivel de modelo usados en este mensaje
+  // (Fase 2.4): { brainUsed, brainStatus, brainVersionNumber, chunksRetrieved,
+  // modelLevel, modelLevelReason, outputFormat, taskTypeName }. Solo se llena
+  // en mensajes ASSISTANT; null en mensajes USER y en el aviso de contexto
+  // insuficiente (que nunca llama al proveedor de IA).
+  contextMeta    Json?         @map("context_meta")
   errorMessage   String?       @map("error_message")
   createdAt      DateTime      @default(now()) @map("created_at")
 

@@ -119,7 +119,15 @@ export default async function AssistantDetailPage({
         <section className="card">
           <p><strong>Descripción:</strong> {assistant.description}</p>
           <p><strong>Especialidad:</strong> {assistant.specialty}</p>
+          {assistant.mission && <p><strong>Misión:</strong> {assistant.mission}</p>}
+          {assistant.professionalProfile && <p><strong>Perfil profesional:</strong> {assistant.professionalProfile}</p>}
           <p><strong>Objetivo:</strong> {assistant.objective}</p>
+          {assistant.objectives.length > 0 && (
+            <div>
+              <strong>Objetivos:</strong>
+              <ul>{assistant.objectives.map((o) => <li key={o}>{o}</li>)}</ul>
+            </div>
+          )}
           <p><strong>Instrucciones base:</strong> {assistant.baseInstructions}</p>
           {assistant.capabilities.length > 0 && (
             <div>
@@ -133,6 +141,43 @@ export default async function AssistantDetailPage({
               <ul>{assistant.restrictions.map((r) => <li key={r}>{r}</li>)}</ul>
             </div>
           )}
+          {assistant.requiredInfo.length > 0 && (
+            <div>
+              <strong>Información que necesita para ayudar bien:</strong>
+              <ul>{assistant.requiredInfo.map((r) => <li key={r}>{r}</li>)}</ul>
+            </div>
+          )}
+          {assistant.diagnosticQuestions.length > 0 && (
+            <div>
+              <strong>Preguntas de diagnóstico sugeridas:</strong>
+              <ul>{assistant.diagnosticQuestions.map((q) => <li key={q}>{q}</li>)}</ul>
+            </div>
+          )}
+          {Array.isArray(assistant.taskTypes) && assistant.taskTypes.length > 0 && (
+            <div>
+              <strong>Tipos de tarea y nivel de modelo:</strong>
+              <ul>
+                {(assistant.taskTypes as Array<{ name: string; modelLevel: string; description: string }>).map((t) => (
+                  <li key={t.name}>
+                    {t.name} — {t.modelLevel === "primary" ? "Principal" : "Económico"} ({t.description})
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {assistant.outputFormats.length > 0 && (
+            <p><strong>Formatos de salida disponibles:</strong> {assistant.outputFormats.join(", ")}</p>
+          )}
+          {assistant.qualityCriteria.length > 0 && (
+            <div>
+              <strong>Criterios de calidad:</strong>
+              <ul>{assistant.qualityCriteria.map((q) => <li key={q}>{q}</li>)}</ul>
+            </div>
+          )}
+          {assistant.exampleDeliverables.length > 0 && (
+            <p><strong>Ejemplos de entregables:</strong> {assistant.exampleDeliverables.join(", ")}</p>
+          )}
+          <p><strong>Modelo recomendado:</strong> {assistant.recommendedModel === "primary" ? "Principal" : assistant.recommendedModel === "economy" ? "Económico" : "Mixto (según tarea)"}</p>
         </section>
       )}
     </main>

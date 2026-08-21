@@ -8,7 +8,8 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 |---|---|---|
 | 0 | Fundaciones multi-tenant | 🟢 Completa y aprobada |
 | 1 | Cerebro personalizado por proyecto | 🟢 Completa y aprobada (fusionada a `master`, tag `v0.2.0-project-brain`) |
-| 2.1 | Esqueleto de asistentes y chat (sin IA real) | 🟢 Completa, pendiente de tu revisión (rama `feature/ai-assistants-chat`, sin merge) |
+| 2.1 | Esqueleto de asistentes y chat (sin IA real) | 🟢 Completa y aprobada (fusionada a `master`, tag `v0.3.0-assistants-chat`) |
+| 2.2 | Decisión de proveedores de IA | ⚪ Propuesta en revisión (sin código todavía) |
 | 3 | Control de consumo de IA | ⚪ No iniciada (requiere aprobación) |
 | 4 | Suscripciones | ⚪ No iniciada (requiere aprobación) |
 | 5 | Pulido y hardening | ⚪ No iniciada (requiere aprobación) |
@@ -117,14 +118,14 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 
 Propuesta aprobada el 2026-08-21, dividida en 4 sub-entregas para aislar las decisiones que dependen de proveedores externos:
 
-- **2.1 — Esqueleto de asistentes y chat, sin IA real** (autorizada y completada el 2026-08-21 en `feature/ai-assistants-chat`, pendiente de tu revisión — sin merge a `master`).
-- **2.2 — Checkpoint de decisión de proveedores** (LLM, embeddings, estrategia de pgvector) — requiere aprobación explícita, no iniciada.
+- **2.1 — Esqueleto de asistentes y chat, sin IA real** (autorizada, completada y validada el 2026-08-21. Fusionada a `master` con merge normal, tag `v0.3.0-assistants-chat`).
+- **2.2 — Checkpoint de decisión de proveedores** (LLM, embeddings, estrategia de pgvector) — propuesta en revisión, sin código todavía.
 - **2.3 — Integración real** (AI Gateway, RAG, streaming, citas) — requiere credenciales del usuario, no iniciada.
 - **2.4 — Pulido de asistentes especializados y UI** — no iniciada.
 
 **Dependencias:** Fase 1 completa (cerebro con contenido aprobado y fuentes fragmentadas disponibles).
 
-### Fase 2.1 — Esqueleto de asistentes y chat (sin IA real)
+### Fase 2.1 — Esqueleto de asistentes y chat (sin IA real) — completada y validada
 
 **Alcance aprobado:** catálogo de 15 asistentes predeterminados definidos desde una fuente central única; asistentes personalizados por proyecto (crear/editar/activar-desactivar/duplicar/archivar); conversaciones (crear, título, historial, archivar, reabrir, filtrar por asistente); mensajes con campos preparados para uso futuro (modelo, tokens, citas, error técnico); respuesta simulada servida por una capa de proveedor (`SimulatedAssistantProvider`), no escrita en el componente visual; interfaz de chat con componente cliente aislado; integración de solo lectura con el estado del cerebro (Fase 1); RLS + aislamiento por organización y proyecto; auditoría de creación/modificación/archivado.
 

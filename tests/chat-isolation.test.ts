@@ -20,9 +20,9 @@ import {
   listConversations,
   getConversationWithMessages,
   archiveConversation,
-  sendMessage,
   ChatActionError,
 } from "../src/lib/chat/queries";
+import { sendMessageFull } from "../src/lib/chat/send-message";
 
 // Mismo patrón que tests/tenant-isolation.test.ts y tests/brain-isolation.test.ts:
 // se ejercitan las políticas RLS reales contra Postgres, no mocks. La limpieza
@@ -198,24 +198,22 @@ describe("asistentes y chat: aislamiento, permisos e integridad", () => {
     expect(conversation.projectId).toBe(projectA1.id);
   });
 
-  it("se guarda el mensaje del usuario y se recibe la respuesta simulada", async () => {
-    const { userMessage, assistantMessage } = await withOrgContext(userEditorA.id, orgA.id, (tx) =>
-      sendMessage(tx, {
-        projectId: projectA1.id,
-        organizationId: orgA.id,
-        actorId: userEditorA.id,
-        conversationId,
-        content: "¿Qué debería priorizar este trimestre?",
-      })
-    );
+  it("se guarda el mensaje del usuario y se recibe una respuesta (sin cerebro/fuentes, es el aviso de información insuficiente)", async () => {
+    const { userMessage, assistantMessage } = await sendMessageFull({
+      projectId: projectA1.id,
+      organizationId: orgA.id,
+      actorId: userEditorA.id,
+      conversationId,
+      content: "¿Qué debería priorizar este trimestre?",
+    });
 
     expect(userMessage.role).toBe("USER");
     expect(userMessage.content).toContain("priorizar");
     expect(assistantMessage.role).toBe("ASSISTANT");
     expect(assistantMessage.status).toBe("COMPLETE");
-    expect(assistantMessage.content).toBe(
-      "Este asistente está preparado, pero la inteligencia artificial todavía no ha sido configurada."
-    );
+    // Este proyecto no tiene cerebro aprobado ni fuentes: el sistema no debe
+    // fingir una respuesta del asistente real, sino avisar honestamente.
+    expect(assistantMessage.content).toContain("no hay suficiente información aprobada");
     expect(assistantMessage.model).toBeNull();
     expect(assistantMessage.tokensInput).toBeNull();
   });
@@ -238,15 +236,13 @@ describe("asistentes y chat: aislamiento, permisos e integridad", () => {
     );
 
     await expect(
-      withOrgContext(userEditorA.id, orgA.id, (tx) =>
-        sendMessage(tx, {
-          projectId: projectA1.id,
-          organizationId: orgA.id,
-          actorId: userEditorA.id,
-          conversationId,
-          content: "¿Sigue funcionando?",
-        })
-      )
+      sendMessageFull({
+        projectId: projectA1.id,
+        organizationId: orgA.id,
+        actorId: userEditorA.id,
+        conversationId,
+        content: "¿Sigue funcionando?",
+      })
     ).rejects.toThrow(ChatActionError);
   });
 

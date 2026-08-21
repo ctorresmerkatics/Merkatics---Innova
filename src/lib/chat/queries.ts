@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
-import { assistantProvider } from "@/lib/ai/assistant-provider";
 import { getAssistantForProject } from "@/lib/assistants/queries";
+import { getBrainSummary } from "@/lib/brain/queries";
+import { assertDailyBudgetAvailable } from "@/lib/ai/budget";
 
 type TxClient = Prisma.TransactionClient;
 
@@ -40,10 +41,7 @@ export async function createConversation(
   return conversation;
 }
 
-export async function listConversations(
-  tx: TxClient,
-  params: { projectId: string; assistantId?: string }
-) {
+export async function listConversations(tx: TxClient, params: { projectId: string; assistantId?: string }) {
   return tx.conversation.findMany({
     where: {
       projectId: params.projectId,
@@ -86,10 +84,7 @@ export async function archiveConversation(
     throw new ChatActionError("Conversación no encontrada en este proyecto.");
   }
 
-  const updated = await tx.conversation.update({
-    where: { id: conversation.id },
-    data: { status: "ARCHIVED" },
-  });
+  const updated = await tx.conversation.update({ where: { id: conversation.id }, data: { status: "ARCHIVED" } });
 
   await tx.auditLog.create({
     data: {
@@ -114,10 +109,7 @@ export async function reopenConversation(
     throw new ChatActionError("Conversación no encontrada en este proyecto.");
   }
 
-  const updated = await tx.conversation.update({
-    where: { id: conversation.id },
-    data: { status: "ACTIVE" },
-  });
+  const updated = await tx.conversation.update({ where: { id: conversation.id }, data: { status: "ACTIVE" } });
 
   await tx.auditLog.create({
     data: {
@@ -133,10 +125,20 @@ export async function reopenConversation(
   return updated;
 }
 
-export async function sendMessage(
+/**
+ * Primer paso de "enviar un mensaje": valida presupuesto diario, integridad
+ * de la conversación, y guarda el mensaje del usuario. Deliberadamente NO
+ * hace nada relacionado con el proveedor de IA (eso ocurre fuera de esta
+ * transacción, en src/lib/chat/send-message.ts) para no mantener abierta
+ * una transacción de base de datos durante una llamada de red potencialmente
+ * lenta (streaming).
+ */
+export async function prepareOutgoingMessage(
   tx: TxClient,
   params: { projectId: string; organizationId: string; actorId: string; conversationId: string; content: string }
 ) {
+  await assertDailyBudgetAvailable(tx, params.organizationId);
+
   const conversation = await tx.conversation.findUnique({
     where: { id: params.conversationId },
     include: { assistant: true, messages: { orderBy: { createdAt: "asc" } } },
@@ -147,6 +149,12 @@ export async function sendMessage(
   if (conversation.status !== "ACTIVE") {
     throw new ChatActionError("Esta conversación está archivada. Reábrela antes de enviar mensajes.");
   }
+
+  const [project, organization, brainSummary] = await Promise.all([
+    tx.project.findUniqueOrThrow({ where: { id: params.projectId }, select: { name: true } }),
+    tx.organization.findUniqueOrThrow({ where: { id: params.organizationId }, select: { name: true } }),
+    getBrainSummary(tx, params.projectId),
+  ]);
 
   const userMessage = await tx.message.create({
     data: {
@@ -159,29 +167,46 @@ export async function sendMessage(
     },
   });
 
-  const result = await assistantProvider.respond({
-    assistant: { name: conversation.assistant.name, baseInstructions: conversation.assistant.baseInstructions },
-    conversationHistory: conversation.messages.map((m) => ({ role: m.role, content: m.content })),
-    userMessage: params.content,
-  });
+  return { conversation, project, organization, brainSummary, userMessage };
+}
 
+/** Segundo paso: persiste la respuesta (real o de error/cancelación) una vez terminado el streaming. */
+export async function persistAssistantMessage(
+  tx: TxClient,
+  params: {
+    projectId: string;
+    organizationId: string;
+    actorId: string;
+    conversationId: string;
+    content: string;
+    status: "COMPLETE" | "ERROR";
+    errorMessage?: string | null;
+    model: string | null;
+    tokensInput: number | null;
+    tokensOutput: number | null;
+    costUsd: number | null;
+    citations: unknown;
+  }
+) {
   const assistantMessage = await tx.message.create({
     data: {
-      conversationId: conversation.id,
+      conversationId: params.conversationId,
       organizationId: params.organizationId,
       projectId: params.projectId,
       role: "ASSISTANT",
-      content: result.content,
-      status: result.status,
-      errorMessage: result.errorMessage ?? null,
-      model: result.model,
-      tokensInput: result.tokensInput,
-      tokensOutput: result.tokensOutput,
-      citations: result.citations ?? undefined,
+      content: params.content,
+      status: params.status,
+      errorMessage: params.errorMessage ?? null,
+      model: params.model,
+      tokensInput: params.tokensInput,
+      tokensOutput: params.tokensOutput,
+      costUsd: params.costUsd,
+      citations: params.citations ?? undefined,
+      authorUserId: params.actorId,
     },
   });
 
-  await tx.conversation.update({ where: { id: conversation.id }, data: { updatedAt: new Date() } });
+  await tx.conversation.update({ where: { id: params.conversationId }, data: { updatedAt: new Date() } });
 
-  return { userMessage, assistantMessage };
+  return assistantMessage;
 }

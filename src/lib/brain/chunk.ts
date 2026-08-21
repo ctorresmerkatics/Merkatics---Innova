@@ -1,8 +1,7 @@
 /**
  * Fragmenta texto en chunks de tamaño acotado con solapamiento, listos para
- * generar embeddings más adelante (ver src/lib/ai/embedding-provider.ts).
- * Corta por caracteres, no por tokens — suficiente para Fase 1, donde no hay
- * proveedor de embeddings conectado todavía.
+ * generar embeddings (ver src/lib/ai/embedding-gateway.ts). Corta por
+ * caracteres, no por tokens — suficiente dado el tamaño de chunk usado.
  */
 export function chunkText(text: string, chunkSize = 800, overlap = 100): string[] {
   const normalized = text.replace(/\r\n/g, "\n").trim();

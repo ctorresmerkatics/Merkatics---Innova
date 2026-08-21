@@ -1,0 +1,43 @@
+import { z } from "zod";
+
+// Única fuente de configuración de IA: ningún identificador de modelo se
+// escribe directamente en la lógica de negocio (server actions, queries,
+// prompts) — todo pasa por este módulo. Ver docs/AI_PROVIDERS.md para el
+// detalle y las fuentes oficiales de cada valor por defecto.
+const configSchema = z.object({
+  AI_PROVIDER: z.enum(["simulated", "anthropic"]).default("simulated"),
+  EMBEDDING_PROVIDER: z.enum(["simulated", "voyage"]).default("simulated"),
+  ANTHROPIC_API_KEY: z.string().default(""),
+  AI_MODEL_PRIMARY: z.string().min(1).default("claude-sonnet-5"),
+  AI_MODEL_ECONOMY: z.string().min(1).default("claude-haiku-4-5-20251001"),
+  VOYAGE_API_KEY: z.string().default(""),
+  EMBEDDING_MODEL: z.string().min(1).default("voyage-4"),
+  AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(1024),
+  AI_MAX_CONTEXT_TOKENS: z.coerce.number().int().positive().default(20000),
+  AI_DAILY_BUDGET_USD: z.coerce.number().positive().default(1),
+  AI_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(6),
+});
+
+function loadConfig() {
+  return configSchema.parse({
+    AI_PROVIDER: process.env.AI_PROVIDER,
+    EMBEDDING_PROVIDER: process.env.EMBEDDING_PROVIDER,
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+    AI_MODEL_PRIMARY: process.env.AI_MODEL_PRIMARY,
+    AI_MODEL_ECONOMY: process.env.AI_MODEL_ECONOMY,
+    VOYAGE_API_KEY: process.env.VOYAGE_API_KEY,
+    EMBEDDING_MODEL: process.env.EMBEDDING_MODEL,
+    AI_MAX_OUTPUT_TOKENS: process.env.AI_MAX_OUTPUT_TOKENS,
+    AI_MAX_CONTEXT_TOKENS: process.env.AI_MAX_CONTEXT_TOKENS,
+    AI_DAILY_BUDGET_USD: process.env.AI_DAILY_BUDGET_USD,
+    AI_RATE_LIMIT_PER_MINUTE: process.env.AI_RATE_LIMIT_PER_MINUTE,
+  });
+}
+
+export const aiConfig = loadConfig();
+
+// Dimensión fija del vector de embeddings para voyage-4 (ver
+// docs/AI_PROVIDERS.md). Cambiar de modelo/proveedor de embeddings a uno con
+// otra dimensión exige una migración de columna + reprocesamiento explícito
+// de los chunks existentes — nunca un simple cambio de esta constante.
+export const EMBEDDING_DIMENSIONS = 1024;

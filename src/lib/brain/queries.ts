@@ -1,6 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import { EMPTY_BRAIN_CONTENT, parseBrainContent, type BrainContent, type BrainSectionKey } from "./schema";
 import { chunkText } from "./chunk";
+import { embedTexts } from "@/lib/ai/embedding-gateway";
+import { extractText } from "./extract";
+import { readBrainSourceFile } from "@/lib/files/storage";
+import { aiConfig } from "@/lib/ai/config";
 
 type TxClient = Prisma.TransactionClient;
 
@@ -317,6 +321,34 @@ export async function listSources(tx: TxClient, projectId: string) {
   return tx.brainSource.findMany({ where: { projectId }, orderBy: { createdAt: "desc" } });
 }
 
+/** Igual que listSources, pero marca si alguno de sus chunks quedó embebido con un modelo distinto al configurado actualmente. */
+export async function listSourcesWithEmbeddingStatus(tx: TxClient, projectId: string) {
+  const sources = await listSources(tx, projectId);
+  const withStatus = [];
+  for (const source of sources) {
+    let needsReembedding = false;
+    if (source.status === "READY") {
+      const staleCount = await tx.brainSourceChunk.count({
+        where: {
+          sourceId: source.id,
+          OR: [{ embeddingModel: null }, { embeddingModel: { not: aiConfig.EMBEDDING_MODEL } }],
+        },
+      });
+      needsReembedding = staleCount > 0;
+    }
+    withStatus.push({ ...source, needsReembedding });
+  }
+  return withStatus;
+}
+
+/**
+ * Crea los chunks de una fuente y genera sus embeddings en el mismo paso.
+ * Se crean uno por uno (no `createMany`) porque necesitamos el `id` de cada
+ * fila para poder escribirle después su vector — `createMany` de Postgres no
+ * devuelve las filas insertadas. `embedding` es un tipo `Unsupported` para
+ * Prisma (pgvector), así que se escribe con SQL crudo parametrizado
+ * (`set_config`-style, nunca concatenando el vector como texto sin parámetro).
+ */
 async function finalizeSourceChunks(
   tx: TxClient,
   params: { sourceId: string; projectId: string; organizationId: string; text: string | null }
@@ -335,17 +367,145 @@ async function finalizeSourceChunks(
     });
   }
 
-  await tx.brainSourceChunk.createMany({
-    data: chunks.map((content, i) => ({
-      sourceId: params.sourceId,
-      projectId: params.projectId,
-      organizationId: params.organizationId,
-      chunkIndex: i,
-      content,
-    })),
-  });
+  const createdChunkIds: string[] = [];
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = await tx.brainSourceChunk.create({
+      data: {
+        sourceId: params.sourceId,
+        projectId: params.projectId,
+        organizationId: params.organizationId,
+        chunkIndex: i,
+        content: chunks[i]!,
+      },
+      select: { id: true },
+    });
+    createdChunkIds.push(chunk.id);
+  }
+
+  return embedAndFinalize(tx, { sourceId: params.sourceId, chunkIds: createdChunkIds, contents: chunks });
+}
+
+async function embedAndFinalize(
+  tx: TxClient,
+  params: { sourceId: string; chunkIds: string[]; contents: string[] }
+) {
+  // Un SAVEPOINT es indispensable aquí: si `$executeRaw` falla (proveedor de
+  // embeddings caído, columna `embedding` aún no migrada, etc.), Postgres
+  // aborta el resto de la transacción hasta un ROLLBACK — sin este savepoint,
+  // el `tx.brainSource.update()` de recuperación en el `catch` también
+  // fallaría con "current transaction is aborted", perdiendo el mensaje de
+  // error real y dejando la transacción externa completa inutilizable.
+  await tx.$executeRawUnsafe(`SAVEPOINT embed_chunks`);
+  try {
+    const embedResult = await embedTexts(params.contents);
+    for (let i = 0; i < params.chunkIds.length; i++) {
+      const vectorLiteral = `[${embedResult.embeddings[i]!.join(",")}]`;
+      await tx.$executeRaw`
+        UPDATE brain_source_chunks
+        SET embedding = ${vectorLiteral}::vector, embedding_model = ${embedResult.model}, embedded_at = now()
+        WHERE id = ${params.chunkIds[i]}
+      `;
+    }
+    await tx.$executeRawUnsafe(`RELEASE SAVEPOINT embed_chunks`);
+  } catch (err) {
+    await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT embed_chunks`);
+    return tx.brainSource.update({
+      where: { id: params.sourceId },
+      data: {
+        status: "ERROR",
+        errorMessage: `No se pudieron generar los embeddings: ${err instanceof Error ? err.message : "error desconocido"}`,
+      },
+    });
+  }
 
   return tx.brainSource.update({ where: { id: params.sourceId }, data: { status: "READY" } });
+}
+
+/** Reintenta el pipeline completo (extracción si aplica + chunking + embeddings) de una fuente en estado ERROR. */
+export async function retrySourceProcessing(
+  tx: TxClient,
+  params: { projectId: string; organizationId: string; actorId: string; sourceId: string }
+) {
+  const source = await tx.brainSource.findUnique({ where: { id: params.sourceId } });
+  if (!source || source.projectId !== params.projectId) throw new BrainActionError("Fuente no encontrada en este proyecto.");
+  if (source.status !== "ERROR") throw new BrainActionError("Solo se puede reintentar una fuente en estado de error.");
+
+  await tx.brainSourceChunk.deleteMany({ where: { sourceId: source.id } });
+  await tx.brainSource.update({ where: { id: source.id }, data: { status: "PROCESSING", errorMessage: null } });
+
+  let text = source.extractedText;
+  if (!text && source.sourceType === "FILE" && source.storagePath) {
+    const buffer = await readBrainSourceFile(source.storagePath);
+    const extraction = extractText({ fileName: source.title, content: buffer });
+    if ("error" in extraction) {
+      return tx.brainSource.update({ where: { id: source.id }, data: { status: "ERROR", errorMessage: extraction.error } });
+    }
+    text = extraction.text;
+    await tx.brainSource.update({ where: { id: source.id }, data: { extractedText: text } });
+  }
+
+  const updated = await finalizeSourceChunks(tx, {
+    sourceId: source.id,
+    projectId: params.projectId,
+    organizationId: params.organizationId,
+    text,
+  });
+
+  await tx.auditLog.create({
+    data: {
+      organizationId: params.organizationId,
+      actorUserId: params.actorId,
+      action: "brain_source.retried",
+      targetType: "brain_source",
+      targetId: source.id,
+      metadata: { projectId: params.projectId, status: updated.status },
+    },
+  });
+
+  return updated;
+}
+
+/**
+ * Regenera SOLO los embeddings de una fuente ya lista (mismos chunks, mismo
+ * contenido), usando el proveedor/modelo de embeddings CONFIGURADO
+ * ACTUALMENTE. Acción explícita — nunca ocurre automáticamente cuando
+ * cambia EMBEDDING_MODEL, para no disparar regeneraciones masivas sin que
+ * alguien lo pida (ver docs/AI_PROVIDERS.md).
+ */
+export async function reprocessSourceEmbeddings(
+  tx: TxClient,
+  params: { projectId: string; organizationId: string; actorId: string; sourceId: string }
+) {
+  const source = await tx.brainSource.findUnique({ where: { id: params.sourceId } });
+  if (!source || source.projectId !== params.projectId) throw new BrainActionError("Fuente no encontrada en este proyecto.");
+
+  const chunks = await tx.brainSourceChunk.findMany({
+    where: { sourceId: source.id },
+    orderBy: { chunkIndex: "asc" },
+    select: { id: true, content: true },
+  });
+  if (chunks.length === 0) throw new BrainActionError("Esta fuente no tiene fragmentos para reprocesar.");
+
+  await tx.brainSource.update({ where: { id: source.id }, data: { status: "PROCESSING" } });
+
+  const updated = await embedAndFinalize(tx, {
+    sourceId: source.id,
+    chunkIds: chunks.map((c) => c.id),
+    contents: chunks.map((c) => c.content),
+  });
+
+  await tx.auditLog.create({
+    data: {
+      organizationId: params.organizationId,
+      actorUserId: params.actorId,
+      action: "brain_source.reembedded",
+      targetType: "brain_source",
+      targetId: source.id,
+      metadata: { projectId: params.projectId, embeddingModel: aiConfig.EMBEDDING_MODEL, status: updated.status },
+    },
+  });
+
+  return updated;
 }
 
 export async function createManualSource(

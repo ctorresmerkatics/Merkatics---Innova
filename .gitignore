@@ -25,6 +25,9 @@ yarn-error.log*
 # testing
 coverage/
 
+# archivos subidos como fuentes del cerebro de proyecto (contenido de usuario, no código)
+/storage/
+
 # Claude Code local state
 .claude/
 

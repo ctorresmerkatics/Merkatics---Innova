@@ -7,7 +7,7 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 | Fase | Nombre | Estado |
 |---|---|---|
 | 0 | Fundaciones multi-tenant | 🟢 Completa y aprobada |
-| 1 | Cerebro personalizado por proyecto | 🟡 En curso (rama `feature/project-brain`) |
+| 1 | Cerebro personalizado por proyecto | 🟢 Completa, pendiente de tu revisión y aprobación (rama `feature/project-brain`, sin merge) |
 | 2 | Asistente de IA | ⚪ No iniciada (requiere aprobación) |
 | 3 | Control de consumo de IA | ⚪ No iniciada (requiere aprobación) |
 | 4 | Suscripciones | ⚪ No iniciada (requiere aprobación) |
@@ -71,6 +71,47 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 **Explícitamente fuera de esta fase:** asistentes de IA, CRM, workflows, landing pages, pagos, llamadas reales a proveedores de embeddings (solo se define la interfaz desacoplada), actualización de Next.js a v16, despliegue.
 
 **Dependencias de Fase 0:** modelo de organizaciones/proyectos y RLS deben estar estables (confirmado, Fase 0 aprobada funcionalmente el 2026-08-20).
+
+### Modelo de datos nuevo
+
+`project_brains` (1:1 con `projects`, con punteros `draft_version_id`/`approved_version_id`), `brain_versions` (snapshot completo del contenido en JSON + estado DRAFT/IN_REVIEW/APPROVED + autoría/aprobación + `restored_from_id`), `brain_sources` (registro manual o archivo, con estado PENDING/PROCESSING/READY/ERROR) y `brain_source_chunks` (fragmentos listos para embeddings, sin la columna `embedding` todavía).
+
+### Decisiones técnicas tomadas en esta fase
+
+1. **Contenido versionado como JSON, no como ~30 columnas.** Cada `BrainVersion.content` es un JSON con 5 secciones (empresa, estrategia, cliente ideal, comunicación, mercado). Aprobar nunca muta una versión existente: crea o reutiliza una versión de borrador distinta (`src/lib/brain/queries.ts`), así que una versión `APPROVED` nunca se sobrescribe silenciosamente.
+2. **`pgvector` no se instaló todavía.** Esta instalación local de PostgreSQL (winget, sin Stack Builder) no trae la extensión, y no había una forma segura de instalarla sin descargar un binario de terceros sin verificar. Como tampoco se agrega la columna `embedding` (ver decisión 3), no bloquea nada de esta fase — queda como pendiente explícito para cuando se necesite de verdad.
+3. **Columna `embedding` deliberadamente no agregada.** Su dimensión depende del proveedor de embeddings, que todavía no está aprobado. Se implementó la interfaz `EmbeddingProvider` (`src/lib/ai/embedding-provider.ts`) con una implementación nula que lanza si se invoca, y ahí se paró — tal como se pidió, sin conectarla a nada ni pedir credenciales.
+4. **Solo `.txt` y `.md` para fuentes de archivo.** Son los únicos formatos de los que este proyecto puede extraer texto en esta fase (`src/lib/brain/extract.ts`). Aceptar PDF/DOCX sin poder leer su contenido sería peor que rechazarlos; se agregan cuando se apruebe incorporar sus librerías de parseo.
+5. **Archivos en disco local, aislados por organización/proyecto/fuente, fuera de `public/`.** Sin integración de storage externo (S3/R2) todavía — eso es una decisión de proveedor/costo pendiente. Rutas bajo `storage/brain-sources/<orgId>/<projectId>/<sourceId>-archivo`, sin endpoint de descarga (no se sirven por la web).
+6. **Procesamiento síncrono, sin cola.** Extracción, fragmentación y guardado de chunks ocurren dentro de la misma server action/transacción. No se introdujo BullMQ/Redis todavía porque no hay carga real que lo justifique — se añade cuando el volumen de archivos lo requiera.
+7. **Aislamiento por proyecto es responsabilidad explícita de la aplicación, no de RLS.** Las políticas RLS de las 4 tablas nuevas solo aíslan por `organization_id` (RLS no tiene el concepto de "proyecto"). Por eso `src/lib/brain/queries.ts` siempre resuelve `ProjectBrain` a partir de `projectId` antes de tocar `brain_versions`, y `restoreVersion` filtra explícitamente por `brainId` — el mismo patrón (y la misma lección) que `memberships_select_own_rows` dejó en Fase 0.
+8. **Bug real encontrado y corregido: doble uso del mismo esquema Zod.** El primer intento usaba el mismo schema para parsear el FormData del formulario (string → string[] vía transform) y para revalidar el contenido ya guardado (que ya es string[]). Re-parsear un array contra `z.string()` fallaba silenciosamente y `parseBrainContent` caía a contenido vacío, borrando lo guardado. Se separaron en un "form schema" y un "content schema" derivados de una única fuente de verdad (`SECTION_FIELD_TYPES` en `src/lib/brain/schema.ts`). Detectado por las pruebas automatizadas, no en producción.
+9. **`INSERT ... RETURNING` no repite el problema de Fase 0.** A diferencia del bootstrap de organización, crear un `ProjectBrain`/`BrainVersion` siempre ocurre con la membresía de organización ya existente, así que no hace falta el workaround de insertar sin `RETURNING`.
+
+### Criterios de aceptación
+
+| # | Criterio | Estado | Evidencia |
+|---|---|---|---|
+| 1 | Cada proyecto tiene un cerebro independiente | ✅ | `tests/brain-isolation.test.ts`: dos proyectos de la misma organización no comparten cerebro (`getBrainSummary` filtrado por `projectId`); verificado también end-to-end. |
+| 2 | El usuario puede completar el cerebro mediante un recorrido guiado | ✅ | Wizard en `/brain/edit/[section]?wizard=1`, 5 pasos secuenciales, probado end-to-end contra el servidor real. |
+| 3 | Se muestra el porcentaje de información completada | ✅ | `computeBrainProgress` (`tests/brain-pure.test.ts`), visible en `/brain` como barra + "X% (Y/Z campos)". |
+| 4 | El conocimiento puede guardarse como borrador y aprobarse | ✅ | Flujo DRAFT → IN_REVIEW → APPROVED probado end-to-end (envío a revisión + aprobación con rol OWNER). |
+| 5 | Existe historial de versiones | ✅ | `/brain/history`; `tests/brain-isolation.test.ts` confirma que una versión `APPROVED` nunca se sobrescribe al crear una nueva. |
+| 6 | Se puede restaurar una versión | ✅ | `restoreVersion` probado en `tests/brain-isolation.test.ts` (contenido restaurado correctamente) y con botón "Restaurar esta versión" en la UI. |
+| 7 | Se pueden cargar fuentes y consultar su estado | ✅ | Registro manual y carga de archivo `.txt` probados end-to-end (estado "Listo"); `.exe` rechazado con error claro. |
+| 8 | El aislamiento multi-tenant está probado | ✅ | `tests/brain-isolation.test.ts` (8 tests): aislamiento entre proyectos de la misma organización y entre organizaciones, contra Postgres real con RLS. |
+| 9 | La aplicación compila correctamente | ✅ | `npm run typecheck`, `npm run lint` y `npm run build` sin errores. |
+| 10 | Las pruebas automatizadas pasan | ✅ | 28/28 (`npm run test`): 10 de Fase 0 + 18 nuevas de Fase 1. |
+| 11 | La documentación queda actualizada | ✅ | Esta sección. |
+
+### Riesgos/pendientes abiertos de esta fase
+
+- **pgvector no instalado**: hay que instalarlo (o migrar a un Postgres gestionado que lo incluya) antes de poder agregar la columna `embedding` en la fase del proveedor de IA.
+- **Proveedor de embeddings sin definir**: `EmbeddingProvider` es solo la interfaz; no se ha pedido ni recibido ninguna credencial.
+- **PDF/DOCX no soportados**: solo `.txt`/`.md` extraen texto por ahora.
+- **Storage de archivos es local (disco del servidor)**: no hay integración con S3/R2; para producción real esto es una decisión de proveedor pendiente.
+- **Sin cola de procesamiento**: la extracción/chunking es síncrona; si el volumen de archivos crece, esto necesitará un worker.
+- Los mismos pendientes heredados de Fase 0 (vulnerabilidades de `npm audit` que requieren Next.js v16, sin CI configurado) siguen abiertos.
 
 ## Fase 2 — Asistente de IA (no iniciada)
 

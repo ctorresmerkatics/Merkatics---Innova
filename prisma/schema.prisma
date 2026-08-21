@@ -1,8 +1,9 @@
 // Fase 0: users, organizations, memberships, projects, audit_logs.
 // Fase 1: project_brains, brain_versions, brain_sources, brain_source_chunks
-// (cerebro personalizado por proyecto — ver docs/IMPLEMENTATION_PLAN.md).
-// El resto de entidades (conversations, messages, subscriptions) se agregan
-// en fases posteriores.
+// (cerebro personalizado por proyecto).
+// Fase 2.1: assistant_profiles, conversations, messages (asistentes y chat,
+// sin IA real todavia — ver docs/IMPLEMENTATION_PLAN.md).
+// El resto de entidades (subscriptions) se agregan en fases posteriores.
 
 generator client {
   provider = "prisma-client-js"
@@ -33,11 +34,14 @@ model User {
   createdAt    DateTime @default(now()) @map("created_at")
 
   memberships           Membership[]
-  createdProjects       Project[]      @relation("ProjectCreatedBy")
+  createdProjects       Project[]          @relation("ProjectCreatedBy")
   auditLogs             AuditLog[]
-  createdBrainVersions  BrainVersion[] @relation("BrainVersionCreatedBy")
-  approvedBrainVersions BrainVersion[] @relation("BrainVersionApprovedBy")
-  createdBrainSources   BrainSource[]  @relation("BrainSourceCreatedBy")
+  createdBrainVersions  BrainVersion[]     @relation("BrainVersionCreatedBy")
+  approvedBrainVersions BrainVersion[]     @relation("BrainVersionApprovedBy")
+  createdBrainSources   BrainSource[]      @relation("BrainSourceCreatedBy")
+  createdAssistants     AssistantProfile[] @relation("AssistantCreatedBy")
+  createdConversations  Conversation[]     @relation("ConversationCreatedBy")
+  authoredMessages      Message[]          @relation("MessageAuthor")
 
   @@map("users")
 }
@@ -48,9 +52,11 @@ model Organization {
   slug      String   @unique
   createdAt DateTime @default(now()) @map("created_at")
 
-  memberships Membership[]
-  projects    Project[]
-  auditLogs   AuditLog[]
+  memberships       Membership[]
+  projects          Project[]
+  auditLogs         AuditLog[]
+  assistantProfiles AssistantProfile[]
+  conversations     Conversation[]
 
   @@map("organizations")
 }
@@ -79,10 +85,12 @@ model Project {
   createdById    String        @map("created_by")
   createdAt      DateTime      @default(now()) @map("created_at")
 
-  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  createdBy    User          @relation("ProjectCreatedBy", fields: [createdById], references: [id])
-  brain        ProjectBrain?
-  brainSources BrainSource[]
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy         User               @relation("ProjectCreatedBy", fields: [createdById], references: [id])
+  brain             ProjectBrain?
+  brainSources      BrainSource[]
+  assistantProfiles AssistantProfile[]
+  conversations     Conversation[]
 
   @@index([organizationId])
   @@map("projects")
@@ -199,6 +207,111 @@ model BrainSourceChunk {
   @@index([projectId])
   @@index([organizationId])
   @@map("brain_source_chunks")
+}
+
+enum ConversationStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum MessageStatus {
+  COMPLETE
+  ERROR
+}
+
+// Catalogo de asistentes especializados. Los 15 predeterminados tienen
+// isGlobal=true, organizationId=NULL, projectId=NULL y un `slug` estable
+// (unico); se siembran una sola vez via scripts/seed-assistants.mjs desde
+// src/lib/assistants/catalog.ts, nunca se crean/editan/borran desde la app
+// (ver la politica de RLS en scripts/setup-db-roles.mjs). Los personalizados
+// tienen isGlobal=false y pertenecen a un proyecto especifico.
+model AssistantProfile {
+  id               String    @id @default(cuid())
+  organizationId   String?   @map("organization_id")
+  projectId        String?   @map("project_id")
+  slug             String?   @unique
+  name             String
+  description      String
+  specialty        String
+  objective        String
+  baseInstructions String    @map("base_instructions")
+  capabilities     String[]
+  restrictions     String[]
+  icon             String    @default("🤖")
+  isActive         Boolean   @default(true) @map("is_active")
+  displayOrder     Int       @default(0) @map("display_order")
+  isGlobal         Boolean   @default(false) @map("is_global")
+  archivedAt       DateTime? @map("archived_at")
+  createdById      String?   @map("created_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  organization  Organization?  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project       Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy     User?          @relation("AssistantCreatedBy", fields: [createdById], references: [id])
+  conversations Conversation[]
+
+  @@index([organizationId])
+  @@index([projectId])
+  @@map("assistant_profiles")
+}
+
+model Conversation {
+  id                 String             @id @default(cuid())
+  organizationId     String             @map("organization_id")
+  projectId          String             @map("project_id")
+  assistantProfileId String             @map("assistant_profile_id")
+  createdById        String             @map("created_by")
+  title              String
+  status             ConversationStatus @default(ACTIVE)
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assistant    AssistantProfile @relation(fields: [assistantProfileId], references: [id])
+  createdBy    User             @relation("ConversationCreatedBy", fields: [createdById], references: [id])
+  messages     Message[]
+
+  @@index([organizationId])
+  @@index([projectId])
+  @@index([assistantProfileId])
+  @@map("conversations")
+}
+
+// `model`, `tokensInput`, `tokensOutput` y `citations` quedan preparados
+// para cuando se conecte un proveedor de IA real (Fase 2.3) — en 2.1 siempre
+// son null, porque la respuesta viene de SimulatedAssistantProvider
+// (ver src/lib/ai/assistant-provider.ts).
+model Message {
+  id             String        @id @default(cuid())
+  conversationId String        @map("conversation_id")
+  organizationId String        @map("organization_id")
+  projectId      String        @map("project_id")
+  role           MessageRole
+  content        String
+  status         MessageStatus @default(COMPLETE)
+  authorUserId   String?       @map("author_user_id")
+  model          String?
+  tokensInput    Int?          @map("tokens_input")
+  tokensOutput   Int?          @map("tokens_output")
+  citations      Json?
+  errorMessage   String?       @map("error_message")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  authorUser   User?        @relation("MessageAuthor", fields: [authorUserId], references: [id])
+
+  @@index([conversationId])
+  @@index([organizationId])
+  @@index([projectId])
+  @@map("messages")
 }
 
 model AuditLog {

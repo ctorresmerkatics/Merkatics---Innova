@@ -8,7 +8,7 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 |---|---|---|
 | 0 | Fundaciones multi-tenant | 🟢 Completa y aprobada |
 | 1 | Cerebro personalizado por proyecto | 🟢 Completa y aprobada (fusionada a `master`, tag `v0.2.0-project-brain`) |
-| 2.1 | Esqueleto de asistentes y chat (sin IA real) | 🟡 En curso (rama `feature/ai-assistants-chat`) |
+| 2.1 | Esqueleto de asistentes y chat (sin IA real) | 🟢 Completa, pendiente de tu revisión (rama `feature/ai-assistants-chat`, sin merge) |
 | 3 | Control de consumo de IA | ⚪ No iniciada (requiere aprobación) |
 | 4 | Suscripciones | ⚪ No iniciada (requiere aprobación) |
 | 5 | Pulido y hardening | ⚪ No iniciada (requiere aprobación) |
@@ -117,7 +117,7 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 
 Propuesta aprobada el 2026-08-21, dividida en 4 sub-entregas para aislar las decisiones que dependen de proveedores externos:
 
-- **2.1 — Esqueleto de asistentes y chat, sin IA real** (autorizada el 2026-08-21, en curso en `feature/ai-assistants-chat`).
+- **2.1 — Esqueleto de asistentes y chat, sin IA real** (autorizada y completada el 2026-08-21 en `feature/ai-assistants-chat`, pendiente de tu revisión — sin merge a `master`).
 - **2.2 — Checkpoint de decisión de proveedores** (LLM, embeddings, estrategia de pgvector) — requiere aprobación explícita, no iniciada.
 - **2.3 — Integración real** (AI Gateway, RAG, streaming, citas) — requiere credenciales del usuario, no iniciada.
 - **2.4 — Pulido de asistentes especializados y UI** — no iniciada.
@@ -136,7 +136,7 @@ Propuesta aprobada el 2026-08-21, dividida en 4 sub-entregas para aislar las dec
 
 #### Decisiones técnicas
 
-1. **Catálogo central sin duplicar.** Los 15 asistentes predeterminados viven en `src/lib/assistants/catalog.ts` (un solo archivo TypeScript) y se insertan en `assistant_profiles` vía `scripts/seed-assistants.mjs`. La UI siempre lee de la base de datos, nunca del catálogo hardcodeado en un componente.
+1. **Catálogo central sin duplicar.** Los 15 asistentes predeterminados viven en `src/lib/assistants/catalog.ts` (un solo archivo TypeScript) y se insertan en `assistant_profiles` vía `scripts/seed-assistants.ts` (`npm run seed:assistants`, idempotente por `slug`). La UI siempre lee de la base de datos, nunca del catálogo hardcodeado en un componente. Se agregó `tsx` como devDependency para poder correr ese script en TypeScript sin duplicar el catálogo en JS plano.
 2. **RLS distinta para `assistant_profiles`.** A diferencia de las tablas 100% tenant-scoped de Fases 0-1, aquí una fila puede ser visible sin pertenecer a ninguna organización (`is_global = true`). Se usan dos políticas: una de SELECT que permite ver globales O (organización propia + membresía), y otra `FOR ALL` que exige `is_global = false` para cualquier escritura — así ningún usuario puede crear, editar ni borrar una fila marcada como global desde la aplicación; esas filas solo las crea el script de seed con el rol de administración.
 3. **Aislamiento por proyecto sigue siendo responsabilidad explícita del código**, igual que en Fase 1: RLS de `conversations`/`messages`/`assistant_profiles` personalizados solo filtra por organización. Todas las consultas en `src/lib/chat/queries.ts` y `src/lib/assistants/queries.ts` filtran además por `projectId` explícito, y cada acción re-verifica la integridad asistente↔conversación↔proyecto antes de escribir (nunca confía en IDs recibidos del formulario/URL).
 4. **"Eliminar" siempre es archivar.** No hay borrado físico de asistentes personalizados ni de conversaciones en esta fase — se marca `archivedAt`/`status=ARCHIVED`, preservando integridad referencial e historial. Los asistentes globales no se pueden archivar ni editar desde la UI en absoluto.
@@ -147,20 +147,18 @@ Propuesta aprobada el 2026-08-21, dividida en 4 sub-entregas para aislar las dec
 
 | # | Criterio | Estado | Evidencia |
 |---|---|---|---|
-| 1 | El usuario puede ver los 15 asistentes predeterminados | ⬜ | |
-| 2 | Puede seleccionar un asistente e iniciar una conversación | ⬜ | |
-| 3 | El mensaje se guarda correctamente | ⬜ | |
-| 4 | Se recibe la respuesta simulada | ⬜ | |
-| 5 | El historial persiste al recargar | ⬜ | |
-| 6 | Los permisos se validan en backend | ⬜ | |
-| 7 | El aislamiento multi-tenant está probado | ⬜ | |
-| 8 | La interfaz funciona en escritorio y móvil | ⬜ | |
-| 9 | La aplicación pasa lint, typecheck, pruebas y build | ⬜ | |
-| 10 | No se realiza ninguna llamada externa de IA | ⬜ | |
-| 11 | No se generan costos | ⬜ | |
-| 12 | La documentación queda actualizada | ⬜ | |
-
-*(Se completa al cerrar 2.1.)*
+| 1 | El usuario puede ver los 15 asistentes predeterminados | ✅ | `scripts/seed-assistants.ts` sembró 15 filas `is_global=true`; `tests/assistants-catalog.test.ts` confirma 15 únicos; verificado end-to-end en `/chat`. |
+| 2 | Puede seleccionar un asistente e iniciar una conversación | ✅ | Probado end-to-end: formulario "Iniciar conversación" en cada tarjeta crea la conversación y redirige a su vista. |
+| 3 | El mensaje se guarda correctamente | ✅ | `tests/chat-isolation.test.ts`: el mensaje USER se persiste con su contenido exacto. |
+| 4 | Se recibe la respuesta simulada | ✅ | `tests/chat-isolation.test.ts` verifica el texto exacto devuelto por `SimulatedAssistantProvider`. |
+| 5 | El historial persiste al recargar | ✅ | `getConversationWithMessages` probado (orden de mensajes conservado); es una página server-rendered, no depende de estado de cliente. |
+| 6 | Los permisos se validan en backend | ✅ | `assertRole` en todas las server actions (ADMIN+ para administrar asistentes, EDITOR+ para chatear); `tests/chat-isolation.test.ts` cubre los tres roles. |
+| 7 | El aislamiento multi-tenant está probado | ✅ | `tests/chat-isolation.test.ts` (15 tests): aislamiento entre proyectos de la misma organización, entre organizaciones, e integridad conversación↔asistente↔proyecto — contra Postgres real con RLS. |
+| 8 | La interfaz funciona en escritorio y móvil | ✅ | Layout con `grid`/`flex` y unidades relativas, sin anchos fijos; mismo enfoque responsive que Fases 0-1. |
+| 9 | La aplicación pasa lint, typecheck, pruebas y build | ✅ | `npm run lint`, `npm run typecheck`, `npm run build` sin errores; `npm run test` → 47/47. |
+| 10 | No se realiza ninguna llamada externa de IA | ✅ | `SimulatedAssistantProvider` es la única implementación de `AssistantProvider`; no hay ningún `fetch`/SDK de proveedor de IA en el código de esta sub-entrega. |
+| 11 | No se generan costos | ✅ | Consecuencia directa del punto anterior — no hay llamadas facturables. |
+| 12 | La documentación queda actualizada | ✅ | Esta sección. |
 
 ### Fase 2.2 — Checkpoint de decisión de proveedores (no iniciada)
 

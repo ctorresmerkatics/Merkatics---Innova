@@ -30,13 +30,16 @@ export default async function ProjectDetailPage({
       <h1>{project.name}</h1>
       <p style={{ color: "#6b7280" }}>{project.description || "Sin descripción."}</p>
       <p style={{ fontSize: "0.75rem", color: "#6b7280" }}>Estado: {project.status}</p>
-      <p style={{ marginTop: "1.5rem" }}>
+      <p style={{ marginTop: "1.5rem", display: "flex", gap: "0.5rem" }}>
         <Link className="btn" href={`/o/${params.slug}/projects/${params.projectId}/brain`}>
           Cerebro del proyecto
         </Link>
+        <Link className="btn" href={`/o/${params.slug}/projects/${params.projectId}/chat`} style={{ background: "#374151" }}>
+          Chat de asistentes
+        </Link>
       </p>
       <p style={{ fontSize: "0.8rem", color: "#9ca3af", marginTop: "0.5rem" }}>
-        El asistente de IA se habilita en una fase posterior (ver docs/IMPLEMENTATION_PLAN.md).
+        Los asistentes todavía responden con un mensaje simulado: la IA real se conecta en una fase posterior (ver docs/IMPLEMENTATION_PLAN.md).
       </p>
     </main>
   );

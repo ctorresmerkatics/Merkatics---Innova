@@ -84,6 +84,9 @@ const tenantTables = [
   "brain_versions",
   "brain_sources",
   "brain_source_chunks",
+  "assistant_profiles",
+  "conversations",
+  "messages",
 ];
 for (const table of tenantTables) {
   await run(`ALTER TABLE "${table}" ENABLE ROW LEVEL SECURITY;`, `ENABLE RLS en ${table}`);
@@ -264,6 +267,73 @@ const policies = [
     table: "brain_source_chunks",
     name: "brain_source_chunks_tenant_scope",
     sql: `CREATE POLICY brain_source_chunks_tenant_scope ON brain_source_chunks
+      FOR ALL
+      USING (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      )
+      WITH CHECK (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      );`,
+  },
+  // --- Fase 2.1: asistentes y chat (sin IA real) ---
+  {
+    table: "assistant_profiles",
+    name: "assistant_profiles_select",
+    // A diferencia de todas las tablas anteriores, una fila puede ser
+    // visible SIN pertenecer a ninguna organización: los 15 asistentes
+    // predeterminados tienen is_global=true, organization_id=NULL. Se
+    // combina (OR, vía dos políticas permisivas) con la visibilidad normal
+    // por organización para los personalizados.
+    sql: `CREATE POLICY assistant_profiles_select ON assistant_profiles
+      FOR SELECT
+      USING (
+        is_global = true
+        OR (
+          organization_id = current_setting('app.current_org_id', true)
+          AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+        )
+      );`,
+  },
+  {
+    table: "assistant_profiles",
+    name: "assistant_profiles_write_own_org",
+    // FOR ALL exige is_global = false en el WITH CHECK: ningún usuario
+    // puede crear, editar ni borrar una fila marcada como global desde la
+    // aplicación. Esas filas solo las crea scripts/seed-assistants.mjs con
+    // el rol de administración (que no está sujeto a esta política).
+    sql: `CREATE POLICY assistant_profiles_write_own_org ON assistant_profiles
+      FOR ALL
+      USING (
+        is_global = false
+        AND organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      )
+      WITH CHECK (
+        is_global = false
+        AND organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      );`,
+  },
+  {
+    table: "conversations",
+    name: "conversations_tenant_scope",
+    sql: `CREATE POLICY conversations_tenant_scope ON conversations
+      FOR ALL
+      USING (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      )
+      WITH CHECK (
+        organization_id = current_setting('app.current_org_id', true)
+        AND app_is_org_member(organization_id, current_setting('app.current_user_id', true))
+      );`,
+  },
+  {
+    table: "messages",
+    name: "messages_tenant_scope",
+    sql: `CREATE POLICY messages_tenant_scope ON messages
       FOR ALL
       USING (
         organization_id = current_setting('app.current_org_id', true)

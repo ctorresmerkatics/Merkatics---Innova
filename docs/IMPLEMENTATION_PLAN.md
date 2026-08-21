@@ -8,7 +8,7 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 |---|---|---|
 | 0 | Fundaciones multi-tenant | 🟢 Completa y aprobada |
 | 1 | Cerebro personalizado por proyecto | 🟢 Completa y aprobada (fusionada a `master`, tag `v0.2.0-project-brain`) |
-| 2 | Asistentes especializados de IA y chat contextual | ⚪ Propuesta en revisión (sin código todavía) |
+| 2.1 | Esqueleto de asistentes y chat (sin IA real) | 🟡 En curso (rama `feature/ai-assistants-chat`) |
 | 3 | Control de consumo de IA | ⚪ No iniciada (requiere aprobación) |
 | 4 | Suscripciones | ⚪ No iniciada (requiere aprobación) |
 | 5 | Pulido y hardening | ⚪ No iniciada (requiere aprobación) |
@@ -113,11 +113,66 @@ Este documento vive junto al código y se actualiza al cerrar cada fase. Ver `do
 - **Sin cola de procesamiento**: la extracción/chunking es síncrona; si el volumen de archivos crece, esto necesitará un worker.
 - Los mismos pendientes heredados de Fase 0 (vulnerabilidades de `npm audit` que requieren Next.js v16, sin CI configurado) siguen abiertos.
 
-## Fase 2 — Asistente de IA (no iniciada)
+## Fase 2 — Asistentes especializados de IA y chat contextual
 
-Requiere aprobación explícita. Incluye: AI Gateway, integración con Claude API y Voyage AI (requiere credenciales reales de proveedor — se solicitarán al usuario en su momento, nunca se generan ni asumen), RAG chat con streaming y citas.
+Propuesta aprobada el 2026-08-21, dividida en 4 sub-entregas para aislar las decisiones que dependen de proveedores externos:
 
-**Dependencias:** Fase 1 completa (cerebro con embeddings disponibles).
+- **2.1 — Esqueleto de asistentes y chat, sin IA real** (autorizada el 2026-08-21, en curso en `feature/ai-assistants-chat`).
+- **2.2 — Checkpoint de decisión de proveedores** (LLM, embeddings, estrategia de pgvector) — requiere aprobación explícita, no iniciada.
+- **2.3 — Integración real** (AI Gateway, RAG, streaming, citas) — requiere credenciales del usuario, no iniciada.
+- **2.4 — Pulido de asistentes especializados y UI** — no iniciada.
+
+**Dependencias:** Fase 1 completa (cerebro con contenido aprobado y fuentes fragmentadas disponibles).
+
+### Fase 2.1 — Esqueleto de asistentes y chat (sin IA real)
+
+**Alcance aprobado:** catálogo de 15 asistentes predeterminados definidos desde una fuente central única; asistentes personalizados por proyecto (crear/editar/activar-desactivar/duplicar/archivar); conversaciones (crear, título, historial, archivar, reabrir, filtrar por asistente); mensajes con campos preparados para uso futuro (modelo, tokens, citas, error técnico); respuesta simulada servida por una capa de proveedor (`SimulatedAssistantProvider`), no escrita en el componente visual; interfaz de chat con componente cliente aislado; integración de solo lectura con el estado del cerebro (Fase 1); RLS + aislamiento por organización y proyecto; auditoría de creación/modificación/archivado.
+
+**Explícitamente fuera de esta sub-entrega:** cualquier proveedor de IA real, pgvector, credenciales, streaming real, envío de información a servicios externos, control de costos (Fase 3).
+
+#### Modelo de datos nuevo
+
+`assistant_profiles` (catálogo global `is_global=true, organization_id=NULL` + personalizados por proyecto; campo `slug` único solo para los globales), `conversations` (proyecto, organización, asistente, autor, estado ACTIVE/ARCHIVED), `messages` (conversación, rol USER/ASSISTANT/SYSTEM, contenido, estado, autor, y los campos `model`/`tokensInput`/`tokensOutput`/`citations` preparados pero sin usar todavía).
+
+#### Decisiones técnicas
+
+1. **Catálogo central sin duplicar.** Los 15 asistentes predeterminados viven en `src/lib/assistants/catalog.ts` (un solo archivo TypeScript) y se insertan en `assistant_profiles` vía `scripts/seed-assistants.mjs`. La UI siempre lee de la base de datos, nunca del catálogo hardcodeado en un componente.
+2. **RLS distinta para `assistant_profiles`.** A diferencia de las tablas 100% tenant-scoped de Fases 0-1, aquí una fila puede ser visible sin pertenecer a ninguna organización (`is_global = true`). Se usan dos políticas: una de SELECT que permite ver globales O (organización propia + membresía), y otra `FOR ALL` que exige `is_global = false` para cualquier escritura — así ningún usuario puede crear, editar ni borrar una fila marcada como global desde la aplicación; esas filas solo las crea el script de seed con el rol de administración.
+3. **Aislamiento por proyecto sigue siendo responsabilidad explícita del código**, igual que en Fase 1: RLS de `conversations`/`messages`/`assistant_profiles` personalizados solo filtra por organización. Todas las consultas en `src/lib/chat/queries.ts` y `src/lib/assistants/queries.ts` filtran además por `projectId` explícito, y cada acción re-verifica la integridad asistente↔conversación↔proyecto antes de escribir (nunca confía en IDs recibidos del formulario/URL).
+4. **"Eliminar" siempre es archivar.** No hay borrado físico de asistentes personalizados ni de conversaciones en esta fase — se marca `archivedAt`/`status=ARCHIVED`, preservando integridad referencial e historial. Los asistentes globales no se pueden archivar ni editar desde la UI en absoluto.
+5. **Un solo componente cliente en todo el módulo.** Solo `chat-panel.tsx` (la lista de mensajes + campo de envío dentro de una conversación) es `"use client"`; el resto del módulo (catálogo, gestión de asistentes, listado de conversaciones) sigue el mismo patrón 100% server-rendered de Fases 0-1.
+6. **Proveedor simulado, no texto hardcodeado en la UI.** `src/lib/ai/assistant-provider.ts` define la interfaz `AssistantProvider` y `SimulatedAssistantProvider`, que es lo único que la acción de enviar mensaje invoca. Cuando se apruebe un proveedor real (Fase 2.3), solo se reemplaza esta implementación.
+
+#### Criterios de aceptación
+
+| # | Criterio | Estado | Evidencia |
+|---|---|---|---|
+| 1 | El usuario puede ver los 15 asistentes predeterminados | ⬜ | |
+| 2 | Puede seleccionar un asistente e iniciar una conversación | ⬜ | |
+| 3 | El mensaje se guarda correctamente | ⬜ | |
+| 4 | Se recibe la respuesta simulada | ⬜ | |
+| 5 | El historial persiste al recargar | ⬜ | |
+| 6 | Los permisos se validan en backend | ⬜ | |
+| 7 | El aislamiento multi-tenant está probado | ⬜ | |
+| 8 | La interfaz funciona en escritorio y móvil | ⬜ | |
+| 9 | La aplicación pasa lint, typecheck, pruebas y build | ⬜ | |
+| 10 | No se realiza ninguna llamada externa de IA | ⬜ | |
+| 11 | No se generan costos | ⬜ | |
+| 12 | La documentación queda actualizada | ⬜ | |
+
+*(Se completa al cerrar 2.1.)*
+
+### Fase 2.2 — Checkpoint de decisión de proveedores (no iniciada)
+
+Requiere aprobación explícita. Decide: proveedor de LLM (Claude, según arquitectura aprobada) y sus credenciales; proveedor de embeddings (Voyage AI u otro) y sus credenciales; estrategia para pgvector en este entorno local (instalar desde binario de terceros, migrar a Postgres gestionado, o similitud por fuerza bruta temporal en desarrollo).
+
+### Fase 2.3 — Integración real (no iniciada)
+
+Requiere credenciales autorizadas en 2.2. Incluye: AI Gateway interno, embeddings reales sobre `brain_source_chunks`, RAG completo (contenido del cerebro aprobado + chunks relevantes), streaming de respuesta, citas de fuente reales, registro de tokens/costo real.
+
+### Fase 2.4 — Pulido de asistentes especializados y UI (no iniciada)
+
+Requiere aprobación explícita. Refinamiento de la experiencia de chat y gestión de asistentes a partir del uso real con IA conectada.
 
 ## Fase 3 — Control de consumo de IA (no iniciada)
 

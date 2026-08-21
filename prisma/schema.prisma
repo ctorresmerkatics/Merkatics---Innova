@@ -186,19 +186,24 @@ model BrainSource {
   @@map("brain_sources")
 }
 
-// El campo `embedding` (pgvector) se agrega en la fase en la que se apruebe
-// un proveedor de embeddings concreto: la dimensión del vector depende del
-// modelo elegido y fijarla ahora sería asumir un proveedor sin autorización.
-// Ver src/lib/ai/embedding-provider.ts.
+// `embedding` es vector(1024) (voyage-4, ver docs/AI_PROVIDERS.md) — tipo
+// Unsupported porque Prisma no modela pgvector nativamente; se lee/escribe
+// con SQL crudo parametrizado (ver src/lib/brain/queries.ts y
+// src/lib/ai/retrieval.ts). `embeddingModel` registra con qué modelo se
+// generó, para poder detectar cuándo un chunk necesita reprocesarse tras un
+// cambio de EMBEDDING_MODEL (nunca automático, ver reprocessSourceEmbeddings).
 model BrainSourceChunk {
-  id             String   @id @default(cuid())
-  sourceId       String   @map("source_id")
-  projectId      String   @map("project_id")
-  organizationId String   @map("organization_id")
-  chunkIndex     Int      @map("chunk_index")
+  id             String    @id @default(cuid())
+  sourceId       String    @map("source_id")
+  projectId      String    @map("project_id")
+  organizationId String    @map("organization_id")
+  chunkIndex     Int       @map("chunk_index")
   content        String
-  tokenCount     Int?     @map("token_count")
-  createdAt      DateTime @default(now()) @map("created_at")
+  tokenCount     Int?      @map("token_count")
+  embedding      Unsupported("vector(1024)")?
+  embeddingModel String?   @map("embedding_model")
+  embeddedAt     DateTime? @map("embedded_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
 
   source BrainSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
 
@@ -301,6 +306,7 @@ model Message {
   model          String?
   tokensInput    Int?          @map("tokens_input")
   tokensOutput   Int?          @map("tokens_output")
+  costUsd        Float?        @map("cost_usd")
   citations      Json?
   errorMessage   String?       @map("error_message")
   createdAt      DateTime      @default(now()) @map("created_at")
@@ -311,6 +317,7 @@ model Message {
   @@index([conversationId])
   @@index([organizationId])
   @@index([projectId])
+  @@index([organizationId, role, createdAt])
   @@map("messages")
 }
 

@@ -6,7 +6,13 @@ import { auth } from "@/auth";
 import { resolveProjectContext } from "@/lib/project/resolve";
 import { withOrgContext } from "@/lib/db/tenant-context";
 import { assertRole, ForbiddenError } from "@/lib/auth/permissions";
-import { createManualSource, createFileSource } from "@/lib/brain/queries";
+import {
+  createManualSource,
+  createFileSource,
+  retrySourceProcessing,
+  reprocessSourceEmbeddings,
+  BrainActionError,
+} from "@/lib/brain/queries";
 import { validateUploadedFile } from "@/lib/files/validate";
 import { saveBrainSourceFile } from "@/lib/files/storage";
 import { extractText } from "@/lib/brain/extract";
@@ -51,6 +57,42 @@ export async function createManualSourceAction(
   await withOrgContext(userId, ctx.organization.id, (tx) =>
     createManualSource(tx, { projectId, organizationId: ctx.organization.id, actorId: userId, title, text })
   );
+
+  revalidatePath(sourcesPath(orgSlug, projectId));
+  redirect(sourcesPath(orgSlug, projectId));
+}
+
+export async function retrySourceAction(orgSlug: string, projectId: string, formData: FormData): Promise<void> {
+  const { userId, ctx } = await requireEditorContext(orgSlug, projectId);
+  const sourceId = String(formData.get("sourceId") ?? "");
+  if (!sourceId) errorRedirect(orgSlug, projectId, "Fuente inválida.");
+
+  try {
+    await withOrgContext(userId, ctx.organization.id, (tx) =>
+      retrySourceProcessing(tx, { projectId, organizationId: ctx.organization.id, actorId: userId, sourceId })
+    );
+  } catch (err) {
+    if (err instanceof BrainActionError) errorRedirect(orgSlug, projectId, err.message);
+    throw err;
+  }
+
+  revalidatePath(sourcesPath(orgSlug, projectId));
+  redirect(sourcesPath(orgSlug, projectId));
+}
+
+export async function reprocessEmbeddingsAction(orgSlug: string, projectId: string, formData: FormData): Promise<void> {
+  const { userId, ctx } = await requireEditorContext(orgSlug, projectId);
+  const sourceId = String(formData.get("sourceId") ?? "");
+  if (!sourceId) errorRedirect(orgSlug, projectId, "Fuente inválida.");
+
+  try {
+    await withOrgContext(userId, ctx.organization.id, (tx) =>
+      reprocessSourceEmbeddings(tx, { projectId, organizationId: ctx.organization.id, actorId: userId, sourceId })
+    );
+  } catch (err) {
+    if (err instanceof BrainActionError) errorRedirect(orgSlug, projectId, err.message);
+    throw err;
+  }
 
   revalidatePath(sourcesPath(orgSlug, projectId));
   redirect(sourcesPath(orgSlug, projectId));

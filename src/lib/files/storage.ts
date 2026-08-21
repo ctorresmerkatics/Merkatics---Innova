@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // Fuera de `public/` a propósito: los archivos nunca se sirven directo por
@@ -38,4 +38,9 @@ export async function saveBrainSourceFile(params: {
   await writeFile(absolutePath, params.content);
 
   return { storagePath: relativePath, absolutePath };
+}
+
+/** Relee un archivo previamente guardado (usado por el reintento de procesamiento). */
+export async function readBrainSourceFile(storagePath: string): Promise<Buffer> {
+  return readFile(path.join(STORAGE_ROOT, storagePath));
 }

@@ -4,9 +4,14 @@ import { auth } from "@/auth";
 import { resolveProjectContext } from "@/lib/project/resolve";
 import { withOrgContext } from "@/lib/db/tenant-context";
 import { hasRole } from "@/lib/auth/permissions";
-import { listSources } from "@/lib/brain/queries";
+import { listSourcesWithEmbeddingStatus } from "@/lib/brain/queries";
 import { ALLOWED_EXTENSIONS, MAX_FILE_SIZE_BYTES } from "@/lib/files/validate";
-import { createManualSourceAction, uploadFileSourceAction } from "./actions";
+import {
+  createManualSourceAction,
+  uploadFileSourceAction,
+  retrySourceAction,
+  reprocessEmbeddingsAction,
+} from "./actions";
 
 const STATUS_LABELS: Record<string, string> = {
   PENDING: "Pendiente",
@@ -37,13 +42,15 @@ export default async function BrainSourcesPage({
   if (!ctx) notFound();
 
   const sources = await withOrgContext(userId, ctx.organization.id, (tx) =>
-    listSources(tx, params.projectId)
+    listSourcesWithEmbeddingStatus(tx, params.projectId)
   );
 
   const canEdit = hasRole(ctx.membership.role, "EDITOR");
   const brainPath = `/o/${params.slug}/projects/${params.projectId}/brain`;
   const boundManual = createManualSourceAction.bind(null, params.slug, params.projectId);
   const boundUpload = uploadFileSourceAction.bind(null, params.slug, params.projectId);
+  const boundRetry = retrySourceAction.bind(null, params.slug, params.projectId);
+  const boundReprocess = reprocessEmbeddingsAction.bind(null, params.slug, params.projectId);
 
   return (
     <main>
@@ -61,6 +68,7 @@ export default async function BrainSourcesPage({
               <th>Tipo</th>
               <th>Estado</th>
               <th>Fecha</th>
+              {canEdit && <th></th>}
             </tr>
           </thead>
           <tbody>
@@ -73,10 +81,35 @@ export default async function BrainSourcesPage({
                   {source.status === "ERROR" && source.errorMessage && (
                     <div style={{ fontSize: "0.75rem", color: "#b91c1c" }}>{source.errorMessage}</div>
                   )}
+                  {source.status === "READY" && source.needsReembedding && (
+                    <div style={{ fontSize: "0.75rem", color: "#b45309" }}>
+                      Embeddings desactualizados (cambió el modelo configurado)
+                    </div>
+                  )}
                 </td>
                 <td style={{ fontSize: "0.8rem", color: "#6b7280" }}>
                   {source.createdAt.toLocaleString("es-MX")}
                 </td>
+                {canEdit && (
+                  <td>
+                    {source.status === "ERROR" && (
+                      <form action={boundRetry}>
+                        <input type="hidden" name="sourceId" value={source.id} />
+                        <button className="btn" type="submit" style={{ background: "#374151" }}>
+                          Reintentar
+                        </button>
+                      </form>
+                    )}
+                    {source.status === "READY" && source.needsReembedding && (
+                      <form action={boundReprocess}>
+                        <input type="hidden" name="sourceId" value={source.id} />
+                        <button className="btn" type="submit" style={{ background: "#374151" }}>
+                          Reprocesar embeddings
+                        </button>
+                      </form>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
